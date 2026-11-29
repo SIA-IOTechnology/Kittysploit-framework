@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.kittysploit.dev/json/v1/mission_exploration.schema.json",
+  "title": "KittySploit Per-Run Exploration Graph",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "run_id": { "$ref": "common.schema.json#/$defs/id" },
+    "goal_id": { "$ref": "common.schema.json#/$defs/nullable_id" },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "label"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "kind": {
+            "type": "string",
+            "enum": ["goal", "intent", "fact", "finding", "hint"]
+          },
+          "label": { "type": "string", "minLength": 1 },
+          "status": {
+            "type": "string",
+            "enum": ["open", "ready", "claimed", "completed", "failed", "cancelled"]
+          },
+          "metadata": { "$ref": "common.schema.json#/$defs/metadata" }
+        },
+        "additionalProperties": true
+      },
+      "default": []
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "relation"],
+        "properties": {
+          "from": { "$ref": "common.schema.json#/$defs/id" },
+          "to": { "$ref": "common.schema.json#/$defs/id" },
+          "relation": {
+            "type": "string",
+            "enum": ["spawns", "yields", "derived_from", "proves", "anchors"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "default": []
+    },
+    "anchors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["node_id", "asset_id"],
+        "properties": {
+          "node_id": { "$ref": "common.schema.json#/$defs/id" },
+          "asset_id": { "$ref": "common.schema.json#/$defs/id" }
+        },
+        "additionalProperties": false
+      },
+      "default": []
+    },
+    "graph_revision": { "type": "integer", "minimum": 0, "default": 0 }
+  },
+  "required": ["schema_version", "run_id", "nodes", "edges", "anchors"],
+  "additionalProperties": false
+}

@@ -37,6 +37,9 @@ ENTITY_SCHEMAS = {
     "kittyforge_error": "kittyforge_error.schema.json",
     "generated_artifact": "generated_artifact.schema.json",
     "kittyforge_graph": "kittyforge_graph.schema.json",
+    "mission_assets": "mission_assets.schema.json",
+    "mission_exploration": "mission_exploration.schema.json",
+    "mission_frontier": "mission_frontier.schema.json",
     "signed_package": "signed_package.schema.json",
 }
 

@@ -87,6 +87,7 @@ ALL_CATEGORIES = (
     "zig",
     "docker",
     "tor",
+    "tailnet",
     "db",
     "assets",
     "permissions",
@@ -236,6 +237,7 @@ class Doctor:
             "zig": self._check_zig,
             "docker": self._check_docker,
             "tor": self._check_tor,
+            "tailnet": self._check_tailnet,
             "db": self._check_db,
             "assets": self._check_assets,
             "permissions": self._check_permissions,
@@ -449,6 +451,11 @@ class Doctor:
                 "Start tor service or Tor Browser, then use: tor enable",
             ),
         )
+
+    def _check_tailnet(self, report: DoctorReport) -> None:
+        from core.tailnet.doctor_checks import check_tailnet
+
+        check_tailnet(self, report)
 
     def _check_db(self, report: DoctorReport) -> None:
         if not self.framework or not hasattr(self.framework, "db_manager"):

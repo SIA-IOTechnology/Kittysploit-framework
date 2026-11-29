@@ -1,0 +1,118 @@
+{
+  "ok": true,
+  "source": "demo",
+  "error": "",
+  "backend": "demo",
+  "demo": true,
+  "version": "demo",
+  "self": {
+    "id": "self",
+    "is_self": true,
+    "online": true,
+    "hostname": "operator-win",
+    "dns_name": "operator-win.lab.kittynet.ts.net",
+    "tailscale_ips": [
+      "100.64.0.10"
+    ],
+    "primary_ip": "100.64.0.10",
+    "os": "windows",
+    "tags": [
+      "tag:operator"
+    ],
+    "relay": "",
+    "source": "demo",
+    "in_mission_scope": true
+  },
+  "peers": [
+    {
+      "id": "self",
+      "is_self": true,
+      "online": true,
+      "hostname": "operator-win",
+      "dns_name": "operator-win.lab.kittynet.ts.net",
+      "tailscale_ips": [
+        "100.64.0.10"
+      ],
+      "primary_ip": "100.64.0.10",
+      "os": "windows",
+      "tags": [
+        "tag:operator"
+      ],
+      "relay": "",
+      "source": "demo",
+      "in_mission_scope": true
+    },
+    {
+      "id": "peer-01",
+      "is_self": false,
+      "online": true,
+      "hostname": "kali-attacker",
+      "dns_name": "kali.lab.kittynet.ts.net",
+      "tailscale_ips": [
+        "100.64.0.21"
+      ],
+      "primary_ip": "100.64.0.21",
+      "os": "linux",
+      "tags": [
+        "tag:lab",
+        "tag:redteam"
+      ],
+      "relay": "",
+      "source": "demo",
+      "in_mission_scope": true
+    },
+    {
+      "id": "peer-02",
+      "is_self": false,
+      "online": true,
+      "hostname": "victim-ad",
+      "dns_name": "victim.lab.kittynet.ts.net",
+      "tailscale_ips": [
+        "100.64.0.55"
+      ],
+      "primary_ip": "100.64.0.55",
+      "os": "windows",
+      "tags": [
+        "tag:lab",
+        "tag:target"
+      ],
+      "relay": "",
+      "source": "demo",
+      "in_mission_scope": true
+    },
+    {
+      "id": "peer-03",
+      "is_self": false,
+      "online": false,
+      "hostname": "jump-offline",
+      "dns_name": "jump.lab.kittynet.ts.net",
+      "tailscale_ips": [
+        "100.64.0.88"
+      ],
+      "primary_ip": "100.64.0.88",
+      "os": "linux",
+      "tags": [
+        "tag:staging"
+      ],
+      "relay": "derp",
+      "source": "demo",
+      "in_mission_scope": false
+    }
+  ],
+  "peer_count": 3,
+  "online_count": 2,
+  "mission": {
+    "id": "mission_demo",
+    "name": "internal-lab-demo",
+    "scope_tags": [
+      "tag:lab"
+    ],
+    "status": "active"
+  },
+  "kittynet": {
+    "saas_configured": false,
+    "saas_profile": null
+  },
+  "suggested_lhost": "100.64.0.10",
+  "generated_at": "2026-11-27T12:28:17Z"
+}

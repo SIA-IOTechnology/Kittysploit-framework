@@ -15,10 +15,7 @@ MISSION_PROFILES: Dict[str, Dict[str, Any]] = {
         "http_replay": "safe",
         "campaign_goal": "validate",
         "discovery_mode": True,
-        "description": (
-            "Default one-command web validation: read/active modules, no intrusive exploits. "
-            "Applied automatically when you run `agent <target>` without --profile."
-        ),
+        "description": "Quick validation (read/active modules only).",
     },
     "passive": {
         "safety_profile": "safe",
@@ -50,6 +47,43 @@ MISSION_PROFILES: Dict[str, Dict[str, Any]] = {
         "http_replay": "safe",
         "discovery_mode": True,
         "description": "API surface validation without destructive actions.",
+    },
+    "api-security": {
+        "safety_profile": "normal",
+        "approved_risks": ["read", "active"],
+        "request_budget": 130,
+        "http_replay": "safe",
+        "campaign_goal": "validate",
+        "catalog_policy": "bug-bounty-safe",
+        "discovery_mode": True,
+        "bug_bounty_mission": True,
+        "owasp_web_parallel": True,
+        "specialist_parallel": True,
+        "hierarchical_planner": True,
+        "owasp_classes": ["auth", "authz", "injection"],
+        "fan_out": 6,
+        "description": (
+            "REST/JSON API audit: parallel auth, authz (BOLA/IDOR), and injection specialists "
+            "with compound validation — bug-bounty-safe catalog."
+        ),
+    },
+    "graphql-audit": {
+        "safety_profile": "normal",
+        "approved_risks": ["read", "active"],
+        "request_budget": 120,
+        "http_replay": "safe",
+        "campaign_goal": "validate",
+        "catalog_policy": "bug-bounty-safe",
+        "discovery_mode": True,
+        "graphql_audit_mission": True,
+        "specialist_parallel": True,
+        "hierarchical_planner": True,
+        "owasp_classes": ["auth", "authz", "injection"],
+        "fan_out": 6,
+        "description": (
+            "GraphQL-focused audit: introspection/abuse, batching signals, resolver authz, "
+            "and IDOR via global IDs — parallel specialists, bug-bounty-safe catalog."
+        ),
     },
     "internal-lab": {
         "safety_profile": "normal",
@@ -202,6 +236,7 @@ MISSION_PROFILES: Dict[str, Dict[str, Any]] = {
             ],
             "capture_crack": [
                 "auxiliary/wlan/wlan_pipeline",
+                "auxiliary/wlan/wifite_campaign",
                 "auxiliary/wlan/wpa_cpu_crack",
                 "auxiliary/wlan/wlan_vault",
             ],

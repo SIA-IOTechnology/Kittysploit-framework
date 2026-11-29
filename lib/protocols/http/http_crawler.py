@@ -230,6 +230,23 @@ class Crawler_core:
                     if urlparse(loc.strip()).netloc == self.target_domain:
                         self._enqueue(loc.strip(), self.PRIORITY_HIGH)
 
+    @staticmethod
+    def _looks_like_xml(url: str, body: str, content_type: str = "") -> bool:
+        ctype = str(content_type or "").lower()
+        if "xml" in ctype and "html" not in ctype:
+            return True
+        path = urlparse(url).path.lower()
+        if path.endswith(".xml"):
+            return True
+        head = str(body or "").lstrip()[:80].lower()
+        return head.startswith("<?xml") or head.startswith("<urlset") or head.startswith("<sitemapindex")
+
+    def _ingest_xml_locs(self, body: str) -> None:
+        for loc in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", body or "", re.I):
+            token = loc.strip()
+            if token and urlparse(token).netloc == self.target_domain:
+                self._register_link(token, self.PRIORITY_HIGH)
+
     def _crawl_intelligent(self, url: str) -> None:
         if self.max_crawl and self.cpt >= self.max_crawl:
             return
@@ -251,6 +268,10 @@ class Crawler_core:
 
         self.requeststart(url)
         body = response.text or ""
+        if self._looks_like_xml(url, body, response.headers.get("Content-Type", "")):
+            self._ingest_xml_locs(body)
+            self.requestfinish(url)
+            return
         soup = BeautifulSoup(body, "html.parser")
 
         for link in soup.find_all("a", href=True):
@@ -355,7 +376,12 @@ class Crawler_core:
             response = self._fetch(url)
             if response.status_code == 200:
                 self.requeststart(url)
-                soup = BeautifulSoup(response.text, 'html.parser')
+                body = response.text or ""
+                if self._looks_like_xml(url, body, response.headers.get("Content-Type", "")):
+                    self._ingest_xml_locs(body)
+                    self.requestfinish(url)
+                    return
+                soup = BeautifulSoup(body, "html.parser")
                 for link in soup.find_all('a', href=True):
                     absolute_link = urljoin(url, link['href'])
                     link_domain = urlparse(absolute_link).netloc

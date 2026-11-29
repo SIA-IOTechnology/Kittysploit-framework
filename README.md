@@ -104,6 +104,7 @@ Use `--plan-only` or `--dry-run` to preview without intrusive actions.
 - **Post-exploitation** — modules per session type (gather, manage, pivot, loot)
 - **Agent (optional)** — local LLM (Ollama), mission profiles, scope controls
 - **Automation** — CLI, API/RPC, and MCP for IDE or scripted workflows
+- **Tailnet / KittyNet** — `tailnet` command: mesh inventory, mission scope, HTML board (lab)
 
 Agent profiles, compound evidence, environment variables, and cookbooks are in **[USAGE.md](USAGE.md)**.
 
@@ -113,6 +114,7 @@ Agent profiles, compound evidence, environment variables, and cookbooks are in *
 | --- | --- |
 | [KittyProxy](https://github.com/SIA-IOTechnology/KittyProxy) | HTTP capture and analysis |
 | [KittyCosmic](https://github.com/SIA-IOTechnology/KittyCosmic) | Graphical interface |
+| KittyMission (`apps/KittyMission`, `agent board`) | Multi-agent mission control UI |
 | [KittyOsint](https://github.com/SIA-IOTechnology/KittyOsint) | Visual OSINT |
 | [KittyProtocol](https://github.com/SIA-IOTechnology/KittyProtocol) | Protocol analysis |
 | [KittyV8Debugger](https://github.com/SIA-IOTechnology/KittyV8Debugger) | V8 debugging |

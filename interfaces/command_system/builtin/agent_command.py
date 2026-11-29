@@ -69,7 +69,9 @@ _RECOMMENDED_PROFILES = (
     "safe-web",
     "bug-bounty",
     "bug-bounty-safe",
+    "api-security",
     "api-review",
+    "graphql-audit",
     "authenticated-audit",
     "passive",
     "discovery",
@@ -92,7 +94,7 @@ class AgentCommand(BaseCommand):
         return "agent <target> [--profile NAME] | agent profiles | agent help advanced"
 
     def get_subcommands(self):
-        return ["doctor", "explain", "replay", "retest", "profiles", "help", "metadata", "benchmark"]
+        return ["doctor", "explain", "replay", "retest", "profiles", "help", "metadata", "benchmark", "board"]
 
     @property
     def help_text(self) -> str:
@@ -105,6 +107,8 @@ Start with a target (quick profile + validate goal applied by default):
     agent example.com --profile safe-web
     agent example.com --profile bug-bounty
     agent example.com --profile bug-bounty-safe
+    agent https://api.example.com/graphql --profile graphql-audit
+    agent https://api.example.com --profile api-security
     agent https://lab.local --profile attack-specialists --llm-local
     agent example.com --dry-run
 
@@ -120,6 +124,7 @@ Choose a preset instead of stacking flags:
 
 After a run:
     agent explain <run_id>
+    agent board [--open]                  KittyMission fleet UI
     agent doctor
 
 Everything else (benchmarks, metadata, timeouts, TLS, LLM):
@@ -396,6 +401,11 @@ Examples:
         parser.add_argument("--checkpoint", action="store_true", help="Persist a redacted checkpoint after every completed phase.")
         parser.add_argument("--resume", metavar="RUN_ID", help="Resume a workspace agent checkpoint.")
         parser.add_argument(
+            "--run-id",
+            metavar="RUN_ID",
+            help="Use this identifier for a new mission (KittyMission fleet tracking).",
+        )
+        parser.add_argument(
             "--restart-phase",
             choices=("scan", "analyze", "reason", "exploit", "report"),
             help="When resuming, restart from this phase.",
@@ -638,6 +648,8 @@ Examples:
             else:
                 print_info(self.help_text)
             return True
+        if sub == "board":
+            return self._run_mission_board(args[1:])
         if sub == "doctor":
             return self._run_doctor(args[1:])
         if sub == "explain" and len(args) >= 2:
@@ -692,7 +704,11 @@ Examples:
             else "default"
         )
         paths = AgentPathService(self.framework)
-        run_id = str(parsed.resume or new_run_id())
+        preset = str(getattr(parsed, "run_id", "") or "").strip()
+        if preset and parsed.resume:
+            print_error("Use either --resume or --run-id, not both.")
+            return False
+        run_id = str(parsed.resume or preset or new_run_id())
         run_store = AgentRunStore(paths, run_id)
         from interfaces.command_system.builtin.agent.campaign_memory import (
             prepare_parsed_run,
@@ -1138,7 +1154,17 @@ Examples:
             )
 
             # Mission profile may force parallel OWASP-class specialists before defaults freeze flags.
-            if profile_overrides.get("bug_bounty_mission"):
+            if profile_overrides.get("graphql_audit_mission"):
+                from interfaces.command_system.builtin.agent.graphql_audit_mission import (
+                    apply_graphql_audit_to_state,
+                )
+
+                apply_graphql_audit_to_state(
+                    state,
+                    classes=profile_overrides.get("owasp_classes"),
+                    fan_out=int(profile_overrides.get("fan_out") or 6),
+                )
+            elif profile_overrides.get("bug_bounty_mission"):
                 from interfaces.command_system.builtin.agent.bug_bounty_mission import apply_bug_bounty_to_state
 
                 apply_bug_bounty_to_state(
@@ -1194,6 +1220,12 @@ Examples:
                         "Attack-specialists mission enabled "
                         f"(classes={','.join(profile_overrides.get('owasp_classes') or [])}, "
                         "framework expert + domain orchestrator + specialist LLM)."
+                    )
+                elif profile_overrides.get("graphql_audit_mission"):
+                    print_info(
+                        "GraphQL audit mission enabled "
+                        f"(classes={','.join(profile_overrides.get('owasp_classes') or [])}, "
+                        "graphql specialist + web-graphql-abuse playbook)."
                     )
                 elif profile_overrides.get("bug_bounty_mission"):
                     print_info(
@@ -1320,6 +1352,45 @@ Examples:
             printer = print_success if status else (print_warning if optional else print_error)
             printer(f"agent doctor {name}: {'ok' if status else 'failed'} {row}")
         return ok
+
+    def _run_mission_board(self, args) -> bool:
+        import json
+        import webbrowser
+        from pathlib import Path
+
+        tokens = [str(a) for a in (args or [])]
+        open_browser = "--open" in tokens or "-o" in tokens
+        config_path = Path(__file__).resolve().parents[3] / "apps" / "KittyMission" / "config.json"
+        for base in (
+            Path.cwd() / "extensions" / "kittymission" / "latest" / "config.json",
+            Path(__file__).resolve().parents[3] / "apps" / "KittyMission" / "config.json",
+        ):
+            if base.is_file():
+                config_path = base
+                break
+        host, port = "127.0.0.1", 8791
+        if config_path.is_file():
+            try:
+                with config_path.open(encoding="utf-8") as handle:
+                    cfg = json.load(handle)
+                host = str(cfg.get("host") or host)
+                port = int(cfg.get("port") or port)
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                pass
+        url = f"http://{host}:{port}/"
+        if "--json" in tokens:
+            from core.mission_board.catalog import MissionCatalog
+
+            print_info(json.dumps({"url": url, "fleet": MissionCatalog(self.framework).fleet_summary()}, indent=2))
+            return True
+        print_success(f"KittyMission board: {url}")
+        print_info("Start the UI: python launch_kittymission.py")
+        if open_browser:
+            try:
+                webbrowser.open(url)
+            except OSError:
+                print_warning("Could not open browser")
+        return True
 
     def _run_explain(self, run_id: str) -> bool:
         service = AgentExplainService(self.framework)

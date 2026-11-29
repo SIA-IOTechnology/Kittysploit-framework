@@ -332,10 +332,26 @@ def spawn_exploit_chain_actions(state: Any, *, limit: int = 6) -> List[AgentActi
             is_bug_bounty_mission,
         )
 
-        if is_bug_bounty_mission(kb, mission_profile=str(getattr(getattr(state, "runtime_policy", None), "mission_profile", ""))):
+        profile = str(getattr(getattr(state, "runtime_policy", None), "mission_profile", ""))
+        if is_bug_bounty_mission(kb, mission_profile=profile):
             paths = filter_paths_for_bug_bounty(state, [str(r.get("path") or "") for r in raw_actions if r.get("path")])
             allowed = set(paths)
             raw_actions = [r for r in raw_actions if str(r.get("path") or "") in allowed]
+        from interfaces.command_system.builtin.agent.graphql_audit_mission import (
+            filter_paths_for_graphql_audit,
+            is_graphql_audit_mission,
+        )
+
+        if is_graphql_audit_mission(kb, mission_profile=profile):
+            ordered = filter_paths_for_graphql_audit(
+                state,
+                [str(r.get("path") or "") for r in raw_actions if r.get("path")],
+            )
+            rank = {path: idx for idx, path in enumerate(ordered)}
+            raw_actions = sorted(
+                raw_actions,
+                key=lambda row: rank.get(str(row.get("path") or ""), len(ordered) + 1),
+            )
     except Exception:
         pass
     actions: List[AgentAction] = []

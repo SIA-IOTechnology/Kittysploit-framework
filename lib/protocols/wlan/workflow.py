@@ -44,6 +44,9 @@ WLAN_WORKFLOWS: dict[str, list[str]] = {
         "auxiliary/wlan/wlan_vault",
         "auxiliary/wlan/decloak_ssid",
     ],
+    "wifite": [
+        "auxiliary/wlan/wifite_campaign",
+    ],
 }
 
 WLAN_PSK_PIPELINE = [

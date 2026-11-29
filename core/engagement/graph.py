@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional
@@ -36,21 +37,9 @@ def _digest(*parts: Any, prefix: str) -> str:
 
 
 def _atomic_write(path: Path, payload: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".tmp_graph_", suffix=".json", dir=path.parent)
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, ensure_ascii=False, default=str)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+    from core.fs.atomic_json import atomic_write_json_file
+
+    atomic_write_json_file(path, payload)
 
 
 def _check(entity: str, record: Dict[str, Any]) -> Dict[str, Any]:
@@ -356,6 +345,9 @@ def project_agent_state(state: Any, phase: str) -> Optional[EngagementGraph]:
         graph = EngagementGraph.open(paths)
         graph.project_state(state, phase)
         graph.save()
+        from core.engagement.mission_projection import project_mission_layers
+
+        project_mission_layers(state, phase)
         return graph
     except (OSError, SchemaValidationError, ValueError, TypeError):
         return None

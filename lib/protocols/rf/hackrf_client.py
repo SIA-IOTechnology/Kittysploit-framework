@@ -194,6 +194,7 @@ def sweep_peaks(
     one_shot: bool = True,
     top_n: int = 40,
     timeout: float = 120.0,
+    stop_check=None,
 ) -> Dict[str, Any]:
     if not hackrf_tools_available():
         return {"error": "hackrf_sweep not available — install HackRF tools", "peaks": []}
@@ -218,10 +219,40 @@ def sweep_peaks(
     if serial:
         cmd.extend(["-d", serial.strip()])
 
-    proc = _run(cmd, timeout=timeout)
-    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    import time
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=_WIN_CREATION,
+    )
+    deadline = time.time() + max(5.0, float(timeout))
+    while proc.poll() is None:
+        if stop_check and stop_check():
+            proc.kill()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+            return {"error": "stopped", "peaks": [], "stopped": True}
+        if time.time() >= deadline:
+            proc.kill()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+            return {"error": "hackrf_sweep timed out", "peaks": []}
+        time.sleep(0.25)
+
+    stdout = proc.stdout.read() if proc.stdout else ""
+    stderr = proc.stderr.read() if proc.stderr else ""
+    text = (stdout or "") + "\n" + (stderr or "")
     if proc.returncode != 0 and not text.strip():
-        return {"error": (proc.stderr or proc.stdout or "hackrf_sweep failed").strip(), "peaks": []}
+        return {"error": (stderr or stdout or "hackrf_sweep failed").strip(), "peaks": []}
 
     peaks = parse_hackrf_sweep_csv(text, top_n=top_n)
     return {

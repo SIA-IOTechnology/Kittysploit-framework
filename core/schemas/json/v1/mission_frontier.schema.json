@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.kittysploit.dev/json/v1/mission_frontier.schema.json",
+  "title": "KittySploit Mission Intent Frontier",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "run_id": { "$ref": "common.schema.json#/$defs/id" },
+    "ready": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["intent_id", "priority", "asset_ids"],
+        "properties": {
+          "intent_id": { "$ref": "common.schema.json#/$defs/id" },
+          "priority": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "asset_ids": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/id" }
+          },
+          "worker_hint": { "type": ["string", "null"] },
+          "label": { "type": ["string", "null"] }
+        },
+        "additionalProperties": true
+      },
+      "default": []
+    },
+    "claimed": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "claimed_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+          "lease": { "type": "string" }
+        },
+        "required": ["claimed_at", "lease"]
+      },
+      "default": {}
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "tokens_spent": { "type": "integer", "minimum": 0, "default": 0 },
+        "turns_spent": { "type": "integer", "minimum": 0, "default": 0 },
+        "token_cap": { "type": ["integer", "null"], "minimum": 0 },
+        "turn_cap": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": true,
+      "default": {}
+    },
+    "graph_revision": { "type": "integer", "minimum": 0, "default": 0 }
+  },
+  "required": ["schema_version", "run_id", "ready", "claimed", "budget"],
+  "additionalProperties": false
+}

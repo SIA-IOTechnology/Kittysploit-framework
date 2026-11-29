@@ -634,6 +634,17 @@ def _persist_specialist_run(
             )
         )
         loop.blackboard = events[-12:]
+    try:
+        from core.engagement.mission_projection import record_specialist_intents
+
+        record_specialist_intents(
+            state,
+            records,
+            phase=str(getattr(state, "current_phase", "") or ""),
+            mode=mode,
+        )
+    except Exception:
+        pass
 
 
 def run_specialists(

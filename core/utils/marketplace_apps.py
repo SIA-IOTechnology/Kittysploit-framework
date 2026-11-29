@@ -17,6 +17,7 @@ OFFICIAL_APP_PACKAGES: Dict[str, str] = {
     "kittycluster": "kittycluster",
     "kittyops": "kittyops",
     "kittyrf": "kittyrf",
+    "kittytiny-ide": "kittytiny_ide",
 }
 
 

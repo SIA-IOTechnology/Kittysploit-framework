@@ -31,7 +31,7 @@ class DoctorCommand(BaseCommand):
 
     @property
     def description(self) -> str:
-        return "Diagnose Python, dependencies, Zig, Docker, Tor, database, assets, permissions, wordlists and marketplace"
+        return "Diagnose Python, dependencies, Zig, Docker, Tor, tailnet, database, assets, permissions, wordlists and marketplace"
 
     @property
     def usage(self) -> str:

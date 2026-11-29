@@ -130,6 +130,7 @@ class CommandRegistry:
             'export',
             'scanner',
             'tor',
+            'tailnet',
             'route',
             'redirector',
             'c2log',

@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>KittyNet — engagement fabric</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a222c;
+      --text: #e7ecf2;
+      --muted: #9aa7b6;
+      --accent: #ff6b4a;
+      --ok: #3ecf8e;
+      --warn: #f5c542;
+      --line: #2c3847;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      align-items: center;
+      justify-content: space-between;
+    }
+    h1 { margin: 0; font-size: 1.35rem; font-weight: 600; }
+    .sub { color: var(--muted); font-size: 0.9rem; }
+    main { padding: 1.25rem 1.5rem 2rem; max-width: 1200px; margin: 0 auto; }
+    .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 1rem 1.1rem;
+    }
+    .card h2 { margin: 0 0 0.65rem; font-size: 1rem; color: var(--accent); font-weight: 600; }
+    .kpi { font-size: 1.6rem; font-weight: 600; }
+    .flow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+    .flow .node {
+      background: #243041;
+      border: 1px solid var(--line);
+      padding: 0.35rem 0.65rem;
+      border-radius: 6px;
+      color: var(--text);
+    }
+    .flow .arrow { color: var(--accent); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.55rem 0.5rem;
+      border-bottom: 1px solid var(--line);
+    }
+    th { color: var(--muted); font-weight: 500; }
+    .pill {
+      display: inline-block;
+      padding: 0.15rem 0.45rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .pill.online { background: #1e3d2f; color: var(--ok); }
+    .pill.offline { background: #3a2a24; color: #d88; }
+    .pill.scope { background: #1f3348; color: #8ec5ff; }
+    .pill.out { background: #3d3424; color: var(--warn); }
+    .banner {
+      border: 1px dashed var(--warn);
+      color: var(--warn);
+      padding: 0.65rem 0.85rem;
+      border-radius: 6px;
+      margin-bottom: 1rem;
+      font-size: 0.9rem;
+    }
+    code { font-family: Consolas, monospace; font-size: 0.85em; }
+    pre {
+      background: #0b1015;
+      border: 1px solid var(--line);
+      padding: 0.75rem;
+      overflow: auto;
+      font-size: 0.75rem;
+      max-height: 220px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>KittyNet — réseau d'engagement</h1>
+      <p class="sub">SaaS (missions, scope, audit) + extension KittySploit (console) · tailnet opérateur</p>
+    </div>
+    <div class="sub">Généré · 2026-11-27T12:28:17Z</div>
+  </header>
+  <main>
+    <div class='banner'>Mode démo / repli — </div>
+    <div class="grid">
+      <section class="card">
+        <h2>Opérateur (Self)</h2>
+        <p><strong>operator-win</strong></p>
+        <p>IP Tailscale : <code>100.64.0.10</code></p>
+        <p class="sub">LHOST / callback suggéré : <code>100.64.0.10</code></p>
+      </section>
+      <section class="card">
+        <h2>Mission KittyNet</h2>
+        <p class="kpi">internal-lab-demo</p>
+        <p class="sub">ID mission_demo · tags tag:lab</p>
+        <p class="sub">Expire : —</p>
+      </section>
+      <section class="card">
+        <h2>Mesh</h2>
+        <p class="kpi">2 / 3 pairs en ligne</p>
+        <p class="sub">Backend : demo</p>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:1rem;">
+      <h2>Chaîne de valeur (pourquoi c'est payant en SaaS)</h2>
+      <div class="flow">
+        <span class="node">KittySploit console</span>
+        <span class="arrow">→</span>
+        <span class="node">Extension tailnet (gratuite)</span>
+        <span class="arrow">→</span>
+        <span class="node">API KittyNet</span>
+        <span class="arrow">→</span>
+        <span class="node">Mission + scope + pairs</span>
+        <span class="arrow">→</span>
+        <span class="node">Listeners / RHOSTS / agent</span>
+      </div>
+      <p class="sub" style="margin-top:0.75rem;">
+        Vous payez le control plane (missions, isolement client, audit). L'extension ne fait que brancher la console — pas de double facturation.
+      </p>
+    </section>
+
+    <section class="card" style="margin-top:1rem;">
+      <h2>Pairs du tailnet</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Hôte</th>
+            <th>IP 100.x</th>
+            <th>DNS</th>
+            <th>OS</th>
+            <th>État</th>
+            <th>Mission</th>
+            <th>Tags</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="row-online">
+              <td>kali-attacker</td>
+              <td><code>100.64.0.21</code></td>
+              <td>kali.lab.kittynet.ts.net</td>
+              <td>linux</td>
+              <td><span class="pill online">online</span></td>
+              <td><span class="pill scope">in scope</span></td>
+              <td>tag:lab, tag:redteam</td>
+            </tr>
+<tr class="row-online">
+              <td>victim-ad</td>
+              <td><code>100.64.0.55</code></td>
+              <td>victim.lab.kittynet.ts.net</td>
+              <td>windows</td>
+              <td><span class="pill online">online</span></td>
+              <td><span class="pill scope">in scope</span></td>
+              <td>tag:lab, tag:target</td>
+            </tr>
+<tr class="row-offline">
+              <td>jump-offline</td>
+              <td><code>100.64.0.88</code></td>
+              <td>jump.lab.kittynet.ts.net</td>
+              <td>linux</td>
+              <td><span class="pill offline">offline</span></td>
+              <td><span class="pill out">out of scope</span></td>
+              <td>tag:staging</td>
+            </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card" style="margin-top:1rem;">
+      <h2>Données brutes (JSON)</h2>
+      <pre>{
+  &quot;ok&quot;: true,
+  &quot;source&quot;: &quot;demo&quot;,
+  &quot;error&quot;: &quot;&quot;,
+  &quot;backend&quot;: &quot;demo&quot;,
+  &quot;demo&quot;: true,
+  &quot;version&quot;: &quot;demo&quot;,
+  &quot;self&quot;: {
+    &quot;id&quot;: &quot;self&quot;,
+    &quot;is_self&quot;: true,
+    &quot;online&quot;: true,
+    &quot;hostname&quot;: &quot;operator-win&quot;,
+    &quot;dns_name&quot;: &quot;operator-win.lab.kittynet.ts.net&quot;,
+    &quot;tailscale_ips&quot;: [
+      &quot;100.64.0.10&quot;
+    ],
+    &quot;primary_ip&quot;: &quot;100.64.0.10&quot;,
+    &quot;os&quot;: &quot;windows&quot;,
+    &quot;tags&quot;: [
+      &quot;tag:operator&quot;
+    ],
+    &quot;relay&quot;: &quot;&quot;,
+    &quot;source&quot;: &quot;demo&quot;,
+    &quot;in_mission_scope&quot;: true
+  },
+  &quot;peers&quot;: [
+    {
+      &quot;id&quot;: &quot;self&quot;,
+      &quot;is_self&quot;: true,
+      &quot;online&quot;: true,
+      &quot;hostname&quot;: &quot;operator-win&quot;,
+      &quot;dns_name&quot;: &quot;operator-win.lab.kittynet.ts.net&quot;,
+      &quot;tailscale_ips&quot;: [
+        &quot;100.64.0.10&quot;
+      ],
+      &quot;primary_ip&quot;: &quot;100.64.0.10&quot;,
+      &quot;os&quot;: &quot;windows&quot;,
+      &quot;tags&quot;: [
+        &quot;tag:operator&quot;
+      ],
+      &quot;relay&quot;: &quot;&quot;,
+      &quot;source&quot;: &quot;demo&quot;,
+      &quot;in_mission_scope&quot;: true
+    },
+    {
+      &quot;id&quot;: &quot;peer-01&quot;,
+      &quot;is_self&quot;: false,
+      &quot;online&quot;: true,
+      &quot;hostname&quot;: &quot;kali-attacker&quot;,
+      &quot;dns_name&quot;: &quot;kali.lab.kittynet.ts.net&quot;,
+      &quot;tailscale_ips&quot;: [
+        &quot;100.64.0.21&quot;
+      ],
+      &quot;primary_ip&quot;: &quot;100.64.0.21&quot;,
+      &quot;os&quot;: &quot;linux&quot;,
+      &quot;tags&quot;: [
+        &quot;tag:lab&quot;,
+        &quot;tag:redteam&quot;
+      ],
+      &quot;relay&quot;: &quot;&quot;,
+      &quot;source&quot;: &quot;demo&quot;,
+      &quot;in_mission_scope&quot;: true
+    },
+    {
+      &quot;id&quot;: &quot;peer-02&quot;,
+      &quot;is_self&quot;: false,
+      &quot;online&quot;: true,
+      &quot;hostname&quot;: &quot;victim-ad&quot;,
+      &quot;dns_name&quot;: &quot;victim.lab.kittynet.ts.net&quot;,
+      &quot;tailscale_ips&quot;: [
+        &quot;100.64.0.55&quot;
+      ],
+      &quot;primary_ip&quot;: &quot;100.64.0.55&quot;,
+      &quot;os&quot;: &quot;windows&quot;,
+      &quot;tags&quot;: [
+        &quot;tag:lab&quot;,
+        &quot;tag:target&quot;
+      ],
+      &quot;relay&quot;: &quot;&quot;,
+      &quot;source&quot;: &quot;demo&quot;,
+      &quot;in_mission_scope&quot;: true
+    },
+    {
+      &quot;id&quot;: &quot;peer-03&quot;,
+      &quot;is_self&quot;: false,
+      &quot;online&quot;: false,
+      &quot;hostname&quot;: &quot;jump-offline&quot;,
+      &quot;dns_name&quot;: &quot;jump.lab.kittynet.ts.net&quot;,
+      &quot;tailscale_ips&quot;: [
+        &quot;100.64.0.88&quot;
+      ],
+      &quot;primary_ip&quot;: &quot;100.64.0.88&quot;,
+      &quot;os&quot;: &quot;linux&quot;,
+      &quot;tags&quot;: [
+        &quot;tag:staging&quot;
+      ],
+      &quot;relay&quot;: &quot;derp&quot;,
+      &quot;source&quot;: &quot;demo&quot;,
+      &quot;in_mission_scope&quot;: false
+    }
+  ],
+  &quot;peer_count&quot;: 3,
+  &quot;online_count&quot;: 2,
+  &quot;mission&quot;: {
+    &quot;id&quot;: &quot;mission_demo&quot;,
+    &quot;name&quot;: &quot;internal-lab-demo&quot;,
+    &quot;scope_tags&quot;: [
+      &quot;tag:lab&quot;
+    ],
+    &quot;status&quot;: &quot;active&quot;
+  },
+  &quot;kittynet&quot;: {
+    &quot;saas_configured&quot;: false,
+    &quot;saas_profile&quot;: null
+  },
+  &quot;suggested_lhost&quot;: &quot;100.64.0.10&quot;,
+  &quot;generated_at&quot;: &quot;2026-11-27T12:28:17Z&quot;
+}</pre>
+    </section>
+  </main>
+</body>
+</html>

@@ -929,6 +929,19 @@ class AdaptiveLoopEngine:
             token = getattr(state, "cancellation_token", None)
             reason = getattr(token, "reason", "") if token is not None else ""
             return StopDecision(stop=True, kind="hard", reason="cancelled", detail=reason or None)
+        try:
+            from core.mission_board.control import is_operator_stop_requested, run_dir_for_agent_state
+
+            run_dir = run_dir_for_agent_state(state)
+            if run_dir is not None and is_operator_stop_requested(run_dir):
+                return StopDecision(
+                    stop=True,
+                    kind="hard",
+                    reason="operator_stop",
+                    detail="Stop requested from KittyMission",
+                )
+        except Exception:
+            pass
         budget = int(getattr(state, "request_budget", 0) or 0)
         if budget > 0:
             used = int(getattr(metrics, "network_units_used", 0) or 0) if metrics else 0

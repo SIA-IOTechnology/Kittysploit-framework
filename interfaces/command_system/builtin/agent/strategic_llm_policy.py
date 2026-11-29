@@ -44,7 +44,8 @@ def resolve_effective_llm_budget(state: Any) -> int:
         base += 2
     # Extra tactical room when LLM is connected for situational recon.
     if getattr(state, "local_llm", None) is not None or getattr(state, "llm_local", False):
-        base += 1
+        # Connected models steer each phase, so they need more than a handful of calls.
+        base = max(base + 8, 16)
     return base
 
 

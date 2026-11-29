@@ -22,6 +22,16 @@ chain:
     capability: db_access
     module: auxiliary/scanner/http/graphql_abuse
     description: Full introspection and sensitive field mapping
+  - id: subscription_alias
+    capability: graphql_endpoint
+    module: auxiliary/scanner/http/graphql_subscription_abuse
+    optional: true
+    description: Subscription introspection and alias amplification probes
+  - id: authz_nodes
+    capability: idor_object_id
+    module: auxiliary/scanner/http/api_bola_idor_probe
+    optional: true
+    description: Object-level authz on IDs surfaced from schema or responses
   - id: sqli_followup
     capability: db_access
     module: auxiliary/scanner/http/sqli_engine

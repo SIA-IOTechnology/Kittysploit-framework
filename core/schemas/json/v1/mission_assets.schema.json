@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.kittysploit.dev/json/v1/mission_assets.schema.json",
+  "title": "KittySploit Mission Asset Graph",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["id", "kind", "label"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "kind": {
+            "type": "string",
+            "enum": ["root_domain", "host", "subdomain", "service", "endpoint", "url"]
+          },
+          "label": { "type": "string", "minLength": 1 },
+          "parent_id": { "$ref": "common.schema.json#/$defs/nullable_id" },
+          "dedup_key": { "type": ["string", "null"] },
+          "metadata": { "$ref": "common.schema.json#/$defs/metadata" }
+        },
+        "additionalProperties": true
+      },
+      "default": {}
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "tested": { "type": "boolean" },
+          "last_intent_id": { "$ref": "common.schema.json#/$defs/nullable_id" },
+          "finding_ids": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/id" },
+            "default": []
+          },
+          "updated_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+        },
+        "additionalProperties": true
+      },
+      "default": {}
+    }
+  },
+  "required": ["schema_version", "assets", "coverage"],
+  "additionalProperties": false
+}

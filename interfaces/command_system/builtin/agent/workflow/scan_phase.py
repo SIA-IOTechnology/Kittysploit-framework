@@ -1428,18 +1428,38 @@ class ScanPhaseMixin:
                 m for m in candidates
                 if not self._module_hard_stack_skip_reason(str(m.get("path", "") or ""), kb)
             ]
+        think_limit = limit
+        try:
+            from interfaces.command_system.builtin.agent.model_router import llm_runtime_available
+            from interfaces.command_system.builtin.agent.strategic_llm_policy import llm_budget_exhausted
+
+            if limit > 0 and llm_runtime_available(state) and not llm_budget_exhausted(state):
+                think_limit = min(16, max(limit, limit * 3))
+        except Exception:
+            think_limit = limit
         selected = select_opportunistic_batch(
             candidates,
             kb,
             tech_hints,
             executed_paths,
-            limit,
+            think_limit,
             self._module_perf,
             self._module_ctx,
             self._module_health,
             self._learning,
             state,
         )
+        if think_limit != limit and selected:
+            try:
+                from interfaces.command_system.builtin.agent.phase_llm_rank import rerank_phase_with_llm
+
+                reranked = rerank_phase_with_llm(state, selected, limit)
+                if reranked:
+                    selected = reranked
+                else:
+                    selected = selected[:limit]
+            except Exception:
+                selected = selected[:limit]
         return self._pin_shell_priority_modules(
             selected,
             candidates,

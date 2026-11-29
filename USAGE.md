@@ -15,10 +15,11 @@ This guide covers day-to-day usage of the KittySploit framework. For installatio
 5. [Scanner & Workflows](#scanner-workflows)
 6. [Manual Exploitation](#manual-exploitation)
 7. [KittyProxy](#kittyproxy)
-8. [Marketplace](#marketplace)
-9. [Collaboration & Automation](#collaboration-automation)
-10. [Environment Variables](#environment-variables)
-11. [Example Cookbooks](#example-cookbooks)
+8. [KittyMission](#kittymission)
+9. [Marketplace](#marketplace)
+10. [Collaboration & Automation](#collaboration-automation)
+11. [Environment Variables](#environment-variables)
+12. [Example Cookbooks](#example-cookbooks)
 
 ---
 
@@ -252,6 +253,27 @@ sessions list
 sessions interact <id>
 ```
 
+### Tailnet lab mesh (KittyNet extension)
+
+Passive inventory of Tailscale peers, optional **KittyNet** mission scope (local overlay or SaaS API), and a visual board.
+
+```bash
+tailnet                          # status + suggested LHOST
+tailnet peers --online --scope
+tailnet mission create internal-lab --tags tag:lab
+tailnet import --assets --rhosts --online
+tailnet board --open             # HTML dashboard under ~/.kittysploit/tailnet/reports/
+tailnet board --demo --open      # illustrative lab without Tailscale installed
+doctor --only tailnet
+
+use auxiliary/admin/networking/tailnet_peer_inventory
+set demo false
+set scope_only true
+run
+```
+
+Optional SaaS (when available): `tailnet kittynet configure --api-key <token>`.
+
 ### Payload generation
 
 ```bash
@@ -333,6 +355,23 @@ The agent can reuse captured flows with `--reuse-proxy-auth` and `--proxy-flow-l
 
 ---
 
+## KittyMission
+
+Multi-agent mission board (extension UI): fleet of `agent` runs, JSON exploration/coverage, operator approvals.
+
+```bash
+python launch_kittymission.py          # http://127.0.0.1:8791
+kittysploit> agent board               # URL + fleet summary
+kittysploit> agent board --open        # open browser
+market install ./apps/KittyMission     # marketplace layout
+```
+
+From the board you can start/resume missions, answer flow barriers, approve intrusive risk (persisted in `engagement_graph`), and open per-run exploration + frontier files under `~/.kittysploit/agent/<workspace>/runs/<run_id>/`.
+
+New missions default to profile **`bug-bounty`** (OWASP parallel under bug-bounty-safe catalog). For GraphQL targets use `graphql-audit`; for REST JSON APIs use `api-security` (`agent profiles` lists all presets).
+
+---
+
 ## Marketplace
 
 The marketplace distributes two kinds of artifacts:
@@ -340,7 +379,7 @@ The marketplace distributes two kinds of artifacts:
 | Type | Examples | After install |
 |------|----------|---------------|
 | **Module** | exploits, auxiliary, scanners, payloads | `use exploits/<name>` then `run` |
-| **Extension** | UI tools (KittyProxy, KittyOsint, KittyCosmic, …) | `market launch <id>` or a generated launcher script |
+| **Extension** | UI tools (KittyProxy, KittyOsint, KittyCosmic, KittyMission, …) | `market launch <id>` or a generated launcher script |
 
 ### Browse & search
 

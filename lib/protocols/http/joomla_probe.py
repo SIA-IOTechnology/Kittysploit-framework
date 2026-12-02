@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import base64
+import html as html_lib
 import json
 import random
 import re
@@ -38,6 +40,9 @@ _AIMY_VERSION_RES = (
     re.compile(r"captcha-less[^\"']{0,40}([0-9]+(?:\.[0-9]+)*)", re.I),
     re.compile(r"/plugins/system/aimy[^\"']*?/([0-9]+(?:\.[0-9]+)*)/", re.I),
 )
+INSTALLER_REMOVE_MARKER = 'data-page-name="remove"'
+INSTALLER_SETUP_MARKER = 'data-page-name="setup"'
+_TEMPLATE_INDEX_FILE_B64 = base64.b64encode(b"/index.php").decode()
 
 
 class Joomla(BaseModule):
@@ -475,6 +480,195 @@ class Joomla(BaseModule):
                 }
 
         return {"found": False, "version": None, "evidence": None}
+
+    @staticmethod
+    def normalize_admin_path(admin_path: str = "/administrator") -> str:
+        value = str(admin_path or "/administrator").strip()
+        if not value.startswith("/"):
+            value = "/" + value
+        return value.rstrip("/") or "/administrator"
+
+    @staticmethod
+    def parse_installer_json(response) -> Dict[str, Any]:
+        if not response:
+            return {"error": True, "message": "no response"}
+        try:
+            body = response.json()
+        except ValueError:
+            code = getattr(response, "status_code", "?")
+            return {
+                "error": True,
+                "message": f"non-JSON response (HTTP {code})",
+                "raw": (getattr(response, "text", "") or "")[:300],
+            }
+        return body if isinstance(body, dict) else {"error": True, "message": "non-object JSON"}
+
+    def fetch_core_version_manifest(self, admin_path: str = "/administrator") -> Optional[str]:
+        base = self.normalize_admin_path(admin_path)
+        manifest = f"{base}/manifests/files/joomla.xml"
+        response = self.joomla_http_get(manifest, timeout=10)
+        if not response or int(response.status_code or 0) != 200:
+            return None
+        match = self._XML_VERSION_RE.search(response.text or "")
+        return match.group(1).strip() if match else None
+
+    def probe_web_installer(self, admin_path: str = "/administrator") -> Dict[str, Any]:
+        """Fingerprint reachable /installation/index.php on a possibly installed site."""
+        base = self.normalize_admin_path(admin_path)
+        info: Dict[str, Any] = {"admin_path": base}
+
+        inst = self.joomla_http_get("/installation/index.php", timeout=10)
+        code = int(inst.status_code or 0) if inst else 0
+        body = (inst.text or "") if inst else ""
+        info["installer_http"] = code
+        info["remove_view"] = code == 200 and INSTALLER_REMOVE_MARKER in body
+        info["setup_view"] = code == 200 and INSTALLER_SETUP_MARKER in body
+
+        front = self.joomla_http_get("/", timeout=10)
+        info["front_http"] = int(front.status_code or 0) if front else 0
+        info["front_url"] = getattr(front, "url", "") if front else ""
+        front_body = (front.text or "") if front else ""
+        info["front_is_installer"] = (
+            "/installation/" in (info["front_url"] or "")
+            or "Joomla Installer" in front_body
+        )
+
+        admin = self.http_request(
+            method="GET",
+            path=f"{base}/index.php",
+            allow_redirects=False,
+            timeout=10,
+        )
+        info["admin_http"] = int(admin.status_code or 0) if admin else 0
+        loc = ""
+        if admin and getattr(admin, "headers", None):
+            loc = str(admin.headers.get("Location", "") or "")
+        info["admin_redirect"] = loc
+        info["admin_redirects_to_installer"] = "installation" in loc.lower()
+        info["version"] = self.fetch_core_version_manifest(base)
+        return info
+
+    def joomla_administrator_login(
+        self,
+        username: str,
+        password: str,
+        admin_path: str = "/administrator",
+        *,
+        attempts: int = 4,
+        on_retry=None,
+    ) -> bool:
+        login_path = f"{self.normalize_admin_path(admin_path)}/index.php"
+        for attempt in range(1, attempts + 1):
+            page = self.http_request(method="GET", path=login_path, allow_redirects=True)
+            tok = self.extract_csrf_token((page.text or "") if page else "")
+            if not tok:
+                if attempt < attempts:
+                    time.sleep(2.5)
+                continue
+            self.http_request(
+                method="POST",
+                path=login_path,
+                data={
+                    "option": "com_login",
+                    "task": "login",
+                    "username": username,
+                    "passwd": password,
+                    tok: "1",
+                    "return": "",
+                },
+                allow_redirects=True,
+            )
+            after = self.http_request(method="GET", path=login_path, allow_redirects=True)
+            body = (after.text or "") if after else ""
+            if 'id="form-login"' not in body and (
+                "task=logout" in body or "com_cpanel" in body
+            ):
+                return True
+            if attempt < attempts:
+                if on_retry:
+                    on_retry(attempt, attempts)
+                time.sleep(2.5)
+        return False
+
+    def joomla_default_site_template_id(self, admin_path: str = "/administrator") -> Optional[str]:
+        base = self.normalize_admin_path(admin_path)
+        list_path = f"{base}/index.php?option=com_templates&view=styles&client_id=0"
+        response = self.http_request(method="GET", path=list_path, allow_redirects=True)
+        text = (response.text or "") if response else ""
+        for row in re.split(r"<tr\b", text):
+            if "icon-star" in row:
+                match = re.search(r"view=template&(?:amp;)?id=(\d+)", row)
+                if match:
+                    return match.group(1)
+        match = re.search(r"view=template&(?:amp;)?id=(\d+)", text)
+        return match.group(1) if match else None
+
+    def joomla_template_index_editor_path(
+        self, extension_id: str, admin_path: str = "/administrator"
+    ) -> str:
+        base = self.normalize_admin_path(admin_path)
+        return (
+            f"{base}/index.php?option=com_templates&view=template"
+            f"&id={extension_id}&file={_TEMPLATE_INDEX_FILE_B64}&isMedia=0"
+        )
+
+    @staticmethod
+    def _parse_template_index_form(html: str) -> Dict[str, Optional[str]]:
+        token = Joomla.extract_csrf_token(html or "")
+        tag = re.search(r'<input[^>]*name="jform\[filename\]"[^>]*>', html or "")
+        filename = None
+        if tag:
+            match = re.search(r'value="([^"]*)"', tag.group(0))
+            filename = match.group(1) if match else None
+        source = None
+        area = re.search(
+            r'<textarea[^>]*name="jform\[source\]"[^>]*>(.*?)</textarea>',
+            html or "",
+            re.S,
+        )
+        if area:
+            source = html_lib.unescape(area.group(1))
+        return {"token": token, "filename": filename, "source": source}
+
+    def joomla_template_read_index(
+        self, extension_id: str, admin_path: str = "/administrator"
+    ) -> Dict[str, Optional[str]]:
+        path = self.joomla_template_index_editor_path(extension_id, admin_path)
+        response = self.http_request(method="GET", path=path, allow_redirects=True)
+        return self._parse_template_index_form((response.text or "") if response else "")
+
+    def joomla_template_save_index(
+        self,
+        extension_id: str,
+        source: str,
+        admin_path: str = "/administrator",
+        *,
+        token: Optional[str] = None,
+        filename: Optional[str] = None,
+    ) -> bool:
+        editor_path = self.joomla_template_index_editor_path(extension_id, admin_path)
+        if not token or not filename:
+            form = self.joomla_template_read_index(extension_id, admin_path)
+            token = token or form.get("token")
+            filename = filename or form.get("filename")
+        if not token or not filename:
+            return False
+        response = self.http_request(
+            method="POST",
+            path=editor_path,
+            data={
+                "jform[source]": source,
+                "jform[filename]": filename,
+                "jform[extension_id]": extension_id,
+                "file": _TEMPLATE_INDEX_FILE_B64,
+                "isMedia": "0",
+                "task": "template.save",
+                "option": "com_templates",
+                token: "1",
+            },
+            allow_redirects=True,
+        )
+        return bool(response and int(response.status_code or 0) == 200)
 
     def fetch_csrf_token(self) -> Optional[str]:
         response = self.joomla_http_get("/")

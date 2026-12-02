@@ -22,6 +22,35 @@ from core.utils.service_fingerprint import (
     format_service_label,
 )
 
+
+class _AddressSpan:
+    """Small ipaddress-compatible adapter for explicit IPv4 start-end ranges."""
+
+    def __init__(self, start, end):
+        self.start = ipaddress.ip_address(start)
+        self.end = ipaddress.ip_address(end)
+        if self.start.version != 4 or self.end.version != 4:
+            raise ValueError("Explicit network ranges currently support IPv4 only")
+        if int(self.end) < int(self.start):
+            self.start, self.end = self.end, self.start
+        self.num_addresses = int(self.end) - int(self.start) + 1
+        if self.num_addresses > 65536:
+            raise ValueError("Explicit ranges are limited to 65536 addresses")
+
+    def hosts(self):
+        for value in range(int(self.start), int(self.end) + 1):
+            yield ipaddress.ip_address(value)
+
+    def __contains__(self, value):
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            return False
+        return address.version == 4 and int(self.start) <= int(address) <= int(self.end)
+
+    def __str__(self):
+        return f"{self.start}-{self.end}"
+
 class NetworkDiscoverCommand(BaseCommand):
     """Command to discover hosts on the network"""
     
@@ -119,7 +148,7 @@ class NetworkDiscoverCommand(BaseCommand):
     
     @property
     def usage(self) -> str:
-        return "network_discover [--range <network_range>] [--timeout <seconds>] [--threads <num>] [--method <method>] [--fingerprint|--no-fingerprint]"
+        return "network_discover [--range <CIDR|start-end>] [--timeout <seconds>] [--threads <num>] [--method <method>] [--fingerprint|--no-fingerprint]"
     
     @property
     def help_text(self) -> str:
@@ -167,7 +196,7 @@ Note: Some methods require elevated privileges (sudo/Administrator).
             
             # Get network range
             if options['range']:
-                network = ipaddress.ip_network(options['range'], strict=False)
+                network = self._parse_network_target(options['range'])
             else:
                 network = self._get_local_network()
                 if not network:
@@ -193,6 +222,17 @@ Note: Some methods require elevated privileges (sudo/Administrator).
         except Exception as e:
             print_error(f"Error during network discovery: {str(e)}")
             return False
+
+    @staticmethod
+    def _parse_network_target(value):
+        raw = str(value or "").strip()
+        if "-" not in raw:
+            return ipaddress.ip_network(raw, strict=False)
+        start, end = (part.strip() for part in raw.split("-", 1))
+        if "." not in end:
+            prefix = start.rsplit(".", 1)[0]
+            end = f"{prefix}.{end}"
+        return _AddressSpan(start, end)
     
     def _parse_args(self, args):
         """Parse command line arguments"""

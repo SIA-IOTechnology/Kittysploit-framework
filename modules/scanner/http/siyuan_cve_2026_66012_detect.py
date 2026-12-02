@@ -55,6 +55,8 @@ class Module(Scanner, Http_client):
                     {"capability": "file_read", "from_detail": "MCP file tool"},
                 ],
                 "suggested_followups": [
+                    "post/mcp/gather/tool_inventory",
+                    "post/mcp/gather/stdio_secret_leak",
                     "auxiliary/admin/http/siyuan_cve_2026_66012_auth_bypass",
                 ],
             },

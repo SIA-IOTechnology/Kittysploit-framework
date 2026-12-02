@@ -31,6 +31,12 @@ class Module(Scanner, Http_client):
             "cost": 1.2,
             "noise": 0.45,
             "value": 1.3,
+            "chain": {
+                "suggested_followups": [
+                    "post/http/llm_prompt_injection_chain",
+                    "post/mcp/gather/tool_inventory",
+                ],
+            },
         },
     }
 

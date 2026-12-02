@@ -34,6 +34,31 @@ POST_TELEMETRY: Dict[str, Dict[str, Any]] = {
             "CommandLine|contains: 'Win32_DeviceGuard'",
         ],
     },
+    "modules/post/shell/windows/gather/pdh_process_enum": {
+        "mitre": ["T1057"],
+        "edr_hypotheses": [
+            "PowerShell Add-Type loads pdh.dll wrappers for PdhOpenQuery / PdhGetFormattedCounterArray.",
+            "Process discovery via \\\\Process(*)\\\\ID Process instead of Toolhelp32 or EnumProcesses.",
+            "Optional tasklist.exe fallback if PDH path fails (4688 on tasklist).",
+        ],
+        "expected_events": [
+            {
+                "source": "edr.process",
+                "event_id": "4688",
+                "process": {"name": "powershell.exe"},
+                "note": "PDH counter enumeration",
+            },
+            {
+                "source": "edr.dll",
+                "module": "pdh.dll",
+                "note": "Performance Data Helper load from PowerShell CLR",
+            },
+        ],
+        "sigma_hints": [
+            "Image|endswith: 'powershell.exe' AND CommandLine|contains: 'Add-Type'",
+            "CommandLine|contains: 'PdhOpenQuery' OR CommandLine|contains: 'ID Process'",
+        ],
+    },
     "modules/post/shell/windows/gather/runasppl_audit": {
         "mitre": ["T1518.001", "T1003.001"],
         "edr_hypotheses": [

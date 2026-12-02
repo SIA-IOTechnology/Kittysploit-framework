@@ -30,10 +30,12 @@ def assemblies_dir() -> Path:
 
 
 def catalog_path() -> Path:
+    """Path to ``data/assemblies/catalog.json``."""
     return assemblies_dir() / "catalog.json"
 
 
 def load_catalog() -> Dict[str, Any]:
+    """Load assembly catalog JSON or return empty ``assemblies`` list."""
     path = catalog_path()
     if not path.is_file():
         return {"assemblies": []}
@@ -44,7 +46,7 @@ def load_catalog() -> Dict[str, Any]:
 
 
 def list_assemblies() -> List[Dict[str, Any]]:
-    """Merge catalog.json entries with loose .exe/.dll files in the directory."""
+    """Merge ``catalog.json`` entries with loose ``.exe`` / ``.dll`` files on disk."""
     base = assemblies_dir()
     catalog = load_catalog()
     by_name: Dict[str, Dict[str, Any]] = {}
@@ -152,6 +154,7 @@ def resolve_assembly(
 
 
 def _ps_quote(value: str) -> str:
+    """Escape single quotes for generated PowerShell scripts."""
     return str(value or "").replace("'", "''")
 
 

@@ -26,6 +26,7 @@ class Module(Post, KubernetesSessionMixin):
             "chain": {
                 "produces_capabilities": [{"capability": "cloud_identity", "from_detail": ""}],
                 "suggested_followups": [
+                    "post/kubernetes/analyze/token_privesc",
                     "post/kubernetes/gather/pods",
                     "post/kubernetes/analyze/rbac_privesc",
                 ],

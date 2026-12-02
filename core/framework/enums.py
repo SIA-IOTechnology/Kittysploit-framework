@@ -58,6 +58,8 @@ class SessionType(Enum):
     RTSP = "rtsp"
     MATTER = "matter"
     QUIC = "quic"
+    CICD = "cicd"
+    MCP = "mcp"
 
 class ServiceType(Enum):
     """Service types"""

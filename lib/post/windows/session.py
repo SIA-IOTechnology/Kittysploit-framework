@@ -52,12 +52,14 @@ class WindowsSessionMixin:
     _WIN_CMDLINE_SAFE = 7000
 
     def _win_sid(self) -> str:
+        """Return trimmed ``session_id`` option value."""
         sid = getattr(self, "session_id", "")
         if hasattr(sid, "value"):
             sid = sid.value
         return str(sid or "").strip()
 
     def _win_meterpreter(self) -> bool:
+        """Whether the active session is a Meterpreter channel."""
         sid = self._win_sid()
         if not sid or not getattr(self, "framework", None):
             return False
@@ -109,6 +111,16 @@ class WindowsSessionMixin:
         return None
 
     def win_execute(self, command: str, timeout: int = 15, *, wrap_job: bool = True) -> str:
+        """Run ``cmd`` or Meterpreter ``shell`` with optional PowerShell job wrapper.
+
+        Args:
+            command: Shell command line.
+            timeout: Seconds for wrapped jobs / channel timeout.
+            wrap_job: Use ``Start-Job`` wrapper on interactive shells (not polling).
+
+        Returns:
+            Trimmed command output.
+        """
         if not command:
             return ""
         if self._win_meterpreter() and not command.lstrip().lower().startswith("shell "):
@@ -165,6 +177,7 @@ class WindowsSessionMixin:
 
     @staticmethod
     def win_encode_powershell(script: str) -> str:
+        """UTF-16LE base64 for ``powershell -EncodedCommand``."""
         return base64.b64encode(script.encode("utf-16le")).decode("ascii")
 
     def win_run_powershell(self, script: str, *, timeout: int = 30) -> str:
@@ -201,9 +214,11 @@ class WindowsSessionMixin:
 
     @staticmethod
     def win_ps_single_quote(value: str) -> str:
+        """Escape single quotes for embedding in PowerShell single-quoted strings."""
         return str(value).replace("'", "''")
 
     def win_remote_temp_dir(self, option_name: str = "out_dir") -> str:
+        """Resolve remote scratch dir from module option or ``%TEMP%``."""
         opt = getattr(self, option_name, None)
         val = opt.value if hasattr(opt, "value") else opt
         if str(val or "").strip():
@@ -254,6 +269,7 @@ class WindowsSessionMixin:
         return False
 
     def win_require_windows(self) -> bool:
+        """Validate session id and :meth:`win_is_windows` before post logic."""
         if not self._win_sid():
             print_error("Session ID is required.")
             return False
@@ -263,6 +279,7 @@ class WindowsSessionMixin:
         return True
 
     def win_is_admin(self) -> bool:
+        """Return whether the session has administrator context (net session or PS principal)."""
         if "OK" in self.win_execute("net session >nul 2>&1 && echo OK || echo NO", timeout=5):
             return True
         ps = (
@@ -280,6 +297,7 @@ class WindowsSessionMixin:
         )
 
     def win_require_powershell(self) -> bool:
+        """Ensure PowerShell probe succeeds; print error and return ``False`` otherwise."""
         if not self.win_powershell_available():
             print_error("PowerShell is not available on the target.")
             return False
@@ -287,10 +305,12 @@ class WindowsSessionMixin:
 
     @staticmethod
     def win_compat_failure():
+        """Return :class:`FailureType` for Windows/session mismatch errors."""
         return win_compat_failure_type()
 
     @staticmethod
     def win_parse_file_marker(output: str, marker: str = KS_FILE_MARKER) -> str:
+        """Extract path after ``__KS_FILE__:`` marker line from shell output."""
         for line in (output or "").splitlines():
             line = line.strip()
             if line.startswith(marker):
@@ -298,6 +318,7 @@ class WindowsSessionMixin:
         return ""
 
     def win_remote_file_size(self, path: str) -> int:
+        """Return remote file length via PowerShell ``Get-Item``."""
         pq = self.win_ps_single_quote(path)
         out = self.win_run_powershell(f"(Get-Item -LiteralPath '{pq}').Length", timeout=10).strip()
         if not out:
@@ -310,6 +331,7 @@ class WindowsSessionMixin:
             return int(digits) if digits else 0
 
     def win_read_remote_chunk_b64(self, path: str, offset: int, length: int) -> bytes:
+        """Read ``length`` bytes at ``offset`` from a remote file (base64 over PS)."""
         pq = self.win_ps_single_quote(path)
         ps = f"""$fs = [IO.File]::OpenRead('{pq}')
 try {{
@@ -333,6 +355,7 @@ try {{
         *,
         chunk_kb: int = 512,
     ) -> bool:
+        """Download a remote file to the operator filesystem in chunks."""
         size = self.win_remote_file_size(remote_path)
         if size <= 0:
             print_error(f"Remote file is missing or empty: {remote_path}")
@@ -370,6 +393,7 @@ try {{
         arguments: str = "",
         timeout: int = 60,
     ) -> str:
+        """Load a .NET assembly from a path on the target and invoke static ``Main``."""
         pq = self.win_ps_single_quote(assembly_path)
         tn = self.win_ps_single_quote(type_name) if type_name else ""
         mn = self.win_ps_single_quote(method_name)
@@ -578,6 +602,7 @@ if ($params.Count -eq 0) {{
         return self.win_write_remote_bytes(data, remote_path, chunk_kb=chunk_kb)
 
     def win_read_remote_text(self, remote_path: str, *, timeout: int = 30) -> str:
+        """Read textual file content (typed ``cat`` on polling, else ``cmd type``)."""
         # Prefer typed cat on polling agents (avoids fragile cmd type quoting)
         if self._win_polling():
             shell = self._win_polling_shell()
@@ -592,6 +617,7 @@ if ($params.Count -eq 0) {{
         return self.win_execute(f'type "{remote_path}"', timeout=timeout, wrap_job=False)
 
     def win_remote_file_exists(self, remote_path: str) -> bool:
+        """Test-Path via PowerShell, with ``if exist`` fallback."""
         pq = self.win_ps_single_quote(remote_path)
         out = self.win_run_powershell(
             f"if (Test-Path -LiteralPath '{pq}') {{ 'OK' }} else {{ 'MISSING' }}",
@@ -613,6 +639,7 @@ if ($params.Count -eq 0) {{
         *,
         timeout: int = 60,
     ) -> str:
+        """Execute a staged binary on the target with optional arguments."""
         cmd = f'"{remote_path}"'
         args = str(arguments or "").strip()
         if args:
@@ -620,6 +647,7 @@ if ($params.Count -eq 0) {{
         return self.win_execute(cmd, timeout=timeout)
 
     def win_delete_remote(self, paths) -> None:
+        """Remove remote files via PowerShell ``Remove-Item``, ``del`` fallback."""
         cleaned = [p for p in (paths or []) if p]
         if not cleaned:
             return
@@ -635,6 +663,7 @@ if ($params.Count -eq 0) {{
 
     @staticmethod
     def win_powershell_cli_prefix(*, no_profile: bool = True, non_interactive: bool = True) -> str:
+        """Build a safe default ``powershell`` CLI prefix for generated commands."""
         parts = ["powershell"]
         if no_profile:
             parts.append("-NoProfile")
@@ -645,6 +674,7 @@ if ($params.Count -eq 0) {{
 
     @staticmethod
     def win_int_opt(val, default: int, minimum: Optional[int] = None) -> int:
+        """Coerce module option values to ``int`` with optional floor."""
         try:
             n = int(val)
         except Exception:

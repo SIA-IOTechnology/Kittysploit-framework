@@ -152,7 +152,72 @@ def session_detail_payload(framework: Any, session_id: str) -> Dict[str, Any]:
     return {"ok": False, "error": "not_found", "session_id": session_id}
 
 
-def run_remote_command(framework: Any, session_id: str, command: str, *, wait: bool = True) -> Dict[str, Any]:
+def run_browser_js(
+    framework: Any,
+    session_id: str,
+    code: str,
+    *,
+    wait_seconds: float = 12.0,
+) -> Dict[str, Any]:
+    """Queue JavaScript on a browser_server hook and optionally wait for the poll response."""
+    import time
+    import uuid
+
+    code = str(code or "").strip()
+    session_id = str(session_id or "").strip()
+    if not code or not session_id:
+        return {"ok": False, "error": "session_id_and_code_required"}
+
+    browser_server = getattr(framework, "browser_server", None)
+    if browser_server is None or not getattr(browser_server, "is_running", lambda: False)():
+        return {"ok": False, "error": "browser_server_not_running"}
+
+    command_id = str(uuid.uuid4())
+    command = {
+        "type": "execute_js",
+        "code": code,
+        "id": command_id,
+    }
+    if not browser_server.send_command_to_session(session_id, command):
+        return {"ok": False, "error": "browser_session_not_found_on_server"}
+
+    if wait_seconds <= 0:
+        return {
+            "ok": True,
+            "status": "queued",
+            "output": "JavaScript queued. Result arrives on the next browser poll.",
+        }
+
+    deadline = time.time() + float(wait_seconds)
+    while time.time() < deadline:
+        response = browser_server.get_command_response(session_id, command_id)
+        if response is not None:
+            result = response.get("result")
+            return {
+                "ok": True,
+                "status": "completed",
+                "output": "" if result is None else str(result),
+            }
+        time.sleep(0.4)
+
+    return {
+        "ok": True,
+        "status": "pending",
+        "output": (
+            f"JavaScript sent; no response within {int(wait_seconds)}s "
+            "(page may be closed or polling is slow). Retry or open the hooked page."
+        ),
+    }
+
+
+def run_remote_command(
+    framework: Any,
+    session_id: str,
+    command: str,
+    *,
+    wait: bool = True,
+    browser_wait_seconds: float = 12.0,
+) -> Dict[str, Any]:
     command = str(command or "").strip()
     session_id = str(session_id or "").strip()
     if not session_id:
@@ -167,18 +232,20 @@ def run_remote_command(framework: Any, session_id: str, command: str, *, wait: b
         return {"ok": False, "error": "session_manager_unavailable"}
 
     if sm.get_browser_session(session_id):
-        shell_mgr = getattr(framework, "shell_manager", None)
-        if shell_mgr is None:
-            return {"ok": False, "error": "shell_manager_unavailable"}
-        payload = shell_mgr.execute_command(session_id, command, framework=framework)
-        if not isinstance(payload, dict):
-            payload = {"output": str(payload), "status": 0, "error": ""}
-        ok = int(payload.get("status", 1)) == 0 and not payload.get("error")
+        js = run_browser_js(
+            framework,
+            session_id,
+            command,
+            wait_seconds=browser_wait_seconds if wait else 0,
+        )
+        if not js.get("ok"):
+            return js
+        status = js.get("status", "completed")
         return {
-            "ok": ok,
-            "output": str(payload.get("output") or ""),
-            "error": str(payload.get("error") or ""),
-            "status": "completed" if ok else "failed",
+            "ok": status != "failed",
+            "output": str(js.get("output") or ""),
+            "error": str(js.get("error") or ""),
+            "status": status,
         }
 
     if sm.get_session(session_id) is None:

@@ -45,10 +45,15 @@ class Module(Scanner, Http_client):
          'endpoint_pattern_any': [],
          'param_any': [],
          'api_surface_ready': False},
-        'chain':         {'produces_capabilities': [{'capability': 'admin_surface', 'from_detail': ''}],
+        'chain':         {'produces_capabilities': [{'capability': 'kubernetes_api', 'from_detail': 'exposed_api'}],
          'consumes_capabilities': [],
          'option_bindings': {},
-         'suggested_followups': []},
+         'suggested_followups': [
+             'auxiliary/admin/kubernetes/spawn_k8s_session_launcher',
+             'listeners/container/kubernetes_api',
+             'post/kubernetes/analyze/token_privesc',
+             'post/kubernetes/gather/whoami',
+         ]},
     },
     }
 

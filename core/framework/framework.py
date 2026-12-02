@@ -193,6 +193,11 @@ class Framework:
         # Initialize collaboration
         self.collab_server = None
         self.collab_client = None
+
+        # Pro API session (`pro login`); prompt stays local until `pro link` this session
+        self.pro_session_active = False
+        self.pro_link_active = False
+        self.pro_return_workspace: Optional[str] = None
         
         # Initialize current module
         self.current_module = None
@@ -210,6 +215,10 @@ class Framework:
         try:
             from core.scope_manager import ScopeManager
             self.scope_manager = ScopeManager(self.current_workspace)
+            _scope_open = os.environ.get("KITTYSPLOIT_SCOPE_OPEN", "").strip().lower()
+            if _scope_open in ("1", "true", "yes", "open") and self.scope_manager is not None:
+                if not self.scope_manager.is_open_allowlist() or not self.scope_manager.enabled:
+                    self.scope_manager.open_engagement_scope(enable=True)
         except Exception as e:
             self.scope_manager = None
             if hasattr(self, 'output_handler'):
@@ -482,6 +491,7 @@ class Framework:
             if getattr(self.encryption_manager, "_fernet", None) is not None:
                 self.encryption_manager._is_initialized = True
             self.db_manager.set_encryption_manager(self.encryption_manager)
+            self._refresh_pro_session_from_secrets()
         return success
     
     def load_encryption(self, password: str = None) -> bool:
@@ -498,7 +508,21 @@ class Framework:
         if success:
             # Update database manager with loaded encryption
             self.db_manager.set_encryption_manager(self.encryption_manager)
+            self._refresh_pro_session_from_secrets()
         return success
+
+    def _refresh_pro_session_from_secrets(self) -> None:
+        try:
+            from core.cloud_workspace.pro_credentials import (
+                is_pro_logged_in,
+                migrate_legacy_global_token,
+            )
+
+            migrate_legacy_global_token(self)
+            if is_pro_logged_in(self):
+                self.pro_session_active = True
+        except Exception:
+            pass
 
     def export_extension_launch_env(self) -> dict:
         """

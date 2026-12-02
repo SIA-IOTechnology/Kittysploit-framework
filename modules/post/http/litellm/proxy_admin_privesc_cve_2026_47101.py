@@ -41,6 +41,8 @@ class Module(Post, Http_client, Handler):
                 "consumes_capabilities": ["shell", "credentials"],
                 "produces_capabilities": ["admin_access"],
                 "suggested_followups": [
+                    "post/http/llm_prompt_injection_chain",
+                    "post/mcp/gather/tool_inventory",
                     "exploits/multi/http/litellm_cve_2026_59822_rce",
                     "scanner/http/litellm_cve_2026_59822_detect",
                 ],

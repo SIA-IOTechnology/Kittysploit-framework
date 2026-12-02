@@ -103,18 +103,6 @@ def check_tailnet(doctor: "Doctor", report: DoctorReport) -> None:
                     "Check KITTYNET_API_KEY or tailnet kittynet configure",
                 ),
             )
-    else:
-        _add(
-            report,
-            CheckResult(
-                "tailnet",
-                "kittynet_saas",
-                CheckStatus.WARN,
-                "SaaS not configured (local overlay only)",
-                "Optional: tailnet kittynet configure --api-key <token>",
-            ),
-        )
-
     lhost = str(inv.get("suggested_lhost") or "")
     if lhost:
         _add(

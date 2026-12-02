@@ -161,6 +161,14 @@ class ScopeManager:
         self.save()
         self.audit("scope_disabled", {"workspace": self.workspace})
 
+    def open_engagement_scope(self, *, enable: bool = True) -> None:
+        """Enable scope with allow-all IPs (0.0.0.0/0) and domains (*). Keeps audit + rate limits."""
+        if enable:
+            self.enabled = True
+        self.add_allow_ip("0.0.0.0/0")
+        self.add_allow_domain("*")
+        self.audit("engagement_scope_opened", {"enabled": self.enabled, "workspace": self.workspace})
+
     def add_allow_ip(self, entry: str) -> None:
         normalized = entry.strip()
         if not normalized:
@@ -312,11 +320,19 @@ class ScopeManager:
 
     def _normalize_domain(self, value: str) -> str:
         text = value.strip().lower()
+        if text in ("*", "all", "__all__"):
+            return "*"
         if text.startswith("*."):
             return text
         if text.startswith("."):
             return "*" + text
         return text
+
+    def is_open_allowlist(self) -> bool:
+        """True when allowlist is configured to permit any target (lab / open engagement)."""
+        open_ip = any(str(entry).strip() == "0.0.0.0/0" for entry in self.allowed_ips)
+        open_domain = "*" in self.allowed_domains
+        return open_ip and open_domain
 
     def _hostname_from_value(self, value: str) -> Optional[str]:
         text = value.strip()
@@ -477,6 +493,8 @@ class ScopeManager:
 
     def _domain_allowed(self, host: str) -> bool:
         host = host.lower().strip(".")
+        if "*" in self.allowed_domains:
+            return True
         for pattern in self.allowed_domains:
             if pattern.startswith("*."):
                 suffix = pattern[2:].strip(".")

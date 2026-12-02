@@ -33,6 +33,10 @@ chain:
     capability: root
     module: post/shell/linux/gather/container_escape_check
     description: Docker/k8s escape indicators when foothold is containerized
+  - id: hardening_audit
+    capability: file_read
+    module: post/shell/linux/gather/hardening_audit
+    description: Read-only Lynis-style host/container config review (DevSecOps)
   - id: cred_harvest
     capability: credentials
     module: post/shell/linux/gather/gather_credentials

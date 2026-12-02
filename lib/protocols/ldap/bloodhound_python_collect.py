@@ -65,15 +65,75 @@ def resolve_bloodhound_cli() -> Optional[str]:
         return None
 
 
+def _bloodhound_backend_pref(override: str = "") -> str:
+    raw = str(
+        override or os.environ.get("KITTYSPLOIT_BLOODHOUND_BACKEND", "auto")
+    ).strip().lower()
+    if raw in {"auto", "native", "python"}:
+        return raw
+    return "auto"
+
+
+def _collection_is_dconly_only(collection: str) -> bool:
+    try:
+        norm = _normalize_collection(collection)
+    except ValueError:
+        return False
+    parts = [p.strip() for p in norm.split(",") if p.strip()]
+    return parts == ["DCOnly"]
+
+
+def _should_use_native_collect(
+    collection: str,
+    *,
+    password: str = "",
+    hashes: str = "",
+    backend: str = "",
+) -> bool:
+    from lib.protocols.ldap.bloodhound_native_collect import native_bloodhound_available
+
+    pref = _bloodhound_backend_pref(backend)
+    if pref == "python":
+        return False
+    if not native_bloodhound_available():
+        return False
+    if not _collection_is_dconly_only(collection):
+        return False
+    if not password and not hashes:
+        return False
+    return pref in {"auto", "native"}
+
+
 def bloodhound_python_available() -> Dict[str, Any]:
+    from lib.protocols.ldap.bloodhound_native_collect import native_bloodhound_available
+
     cli = resolve_bloodhound_cli()
+    native = native_bloodhound_available()
+    backends: List[str] = []
+    if native:
+        backends.append("kittysploit-native-ldap")
+    if cli:
+        backends.append(cli if not cli.startswith("python-module:") else "bloodhound-python")
+    hint = ""
+    if not backends:
+        hint = (
+            "pip install ldap3  # built-in DCOnly collector\n"
+            "# optional fuller collect: pip install bloodhound  # CLI bloodhound-python"
+        )
+    elif not cli:
+        hint = "Using built-in DCOnly LDAP collector (no bloodhound-python required)."
+    else:
+        hint = (
+            "pip install bloodhound  # CLI: bloodhound-python (optional for All/Session/ACL)\n"
+            "# built-in DCOnly LDAP collector is available via ldap3"
+        )
     return {
-        "available": bool(cli),
-        "cli": cli,
-        "install_hint": (
-            "pip install bloodhound  # CLI: bloodhound-python\n"
-            "# or CE build: pip install bloodhound-ce  # CLI: bloodhound-ce-python"
-        ),
+        "available": bool(cli) or native,
+        "cli": cli or ("kittysploit-native-ldap" if native else None),
+        "native": native,
+        "backends": backends,
+        "backend_pref": _bloodhound_backend_pref(),
+        "install_hint": hint,
         "default_collection": "DCOnly",
         "collections": sorted(_VALID_COLLECTIONS),
     }
@@ -112,13 +172,17 @@ def _normalize_collection(value: str) -> str:
     return ",".join(parts) if parts else "DCOnly"
 
 
-def _find_zip(workdir: Path) -> Optional[Path]:
-    zips = sorted(workdir.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
+def _find_zip(workdir: Path, prefix: str = "") -> Optional[Path]:
+    zips = sorted(
+        workdir.glob(f"{prefix}*.zip"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
     return zips[0] if zips else None
 
 
-def _zip_json_outputs(workdir: Path, zip_path: Path) -> Optional[Path]:
-    jsons = list(workdir.glob("*.json"))
+def _zip_json_outputs(workdir: Path, zip_path: Path, prefix: str = "") -> Optional[Path]:
+    jsons = list(workdir.glob(f"{prefix}*.json"))
     if not jsons:
         return None
     import zipfile
@@ -173,6 +237,7 @@ def run_bloodhound_python(
     nameserver: str = "",
     domain_controller: str = "",
     collection: str = "DCOnly",
+    backend: str = "",
     auth_method: str = "auto",
     use_ldaps: bool = False,
     zip_output: bool = True,
@@ -195,19 +260,61 @@ def run_bloodhound_python(
     if not password and not hashes:
         return {"success": False, "error": "password or hashes is required"}
 
-    cli = resolve_bloodhound_cli()
-    if not cli:
-        info = bloodhound_python_available()
-        return {
-            "success": False,
-            "error": "bloodhound-python is not installed",
-            "install_hint": info["install_hint"],
-        }
-
     try:
         collection_norm = _normalize_collection(collection)
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
+
+    backend_pref = _bloodhound_backend_pref(backend)
+    if backend_pref == "native" and not _collection_is_dconly_only(collection_norm):
+        return {
+            "success": False,
+            "error": (
+                "The native Python collector supports DCOnly; "
+                "select auto/python for other collection methods"
+            ),
+        }
+
+    native_result: Optional[Dict[str, Any]] = None
+    if _should_use_native_collect(
+        collection_norm,
+        password=password,
+        hashes=hashes,
+        backend=backend_pref,
+    ):
+        from lib.protocols.ldap.bloodhound_native_collect import run_native_dconly_collect
+
+        native_result = run_native_dconly_collect(
+            domain=domain,
+            username=username,
+            password=password,
+            hashes=hashes,
+            nameserver=nameserver,
+            domain_controller=domain_controller,
+            use_ldaps=use_ldaps,
+            zip_output=zip_output,
+            output_dir=output_dir,
+            keep_workdir=keep_workdir,
+        )
+        if native_result.get("success") or backend_pref == "native":
+            return native_result
+    elif backend_pref == "native":
+        return {
+            "success": False,
+            "error": "Native Python collector is unavailable (install ldap3)",
+            "install_hint": "pip install ldap3",
+        }
+
+    cli = resolve_bloodhound_cli()
+    if not cli:
+        info = bloodhound_python_available()
+        err = str((native_result or {}).get("error") or "bloodhound-python is not installed")
+        return {
+            "success": False,
+            "error": err,
+            "install_hint": info["install_hint"],
+            "native_attempted": bool(native_result),
+        }
 
     if output_dir:
         workdir = Path(output_dir).expanduser().resolve()
@@ -309,10 +416,14 @@ def run_bloodhound_python(
 
     stdout = (stdout_raw or "")[-8000:]
     stderr = (stderr_raw or "")[-8000:]
-    zip_path = _find_zip(workdir)
+    zip_path = _find_zip(workdir, prefix)
     if not zip_path and zip_output:
         # Some builds ignore --zip; pack JSON ourselves
-        zip_path = _zip_json_outputs(workdir, workdir / f"{prefix}BloodHound.zip")
+        zip_path = _zip_json_outputs(
+            workdir,
+            workdir / f"{prefix}BloodHound.zip",
+            prefix,
+        )
 
     if proc.returncode != 0 and not zip_path:
         if not keep_workdir:
@@ -328,7 +439,7 @@ def run_bloodhound_python(
         }
 
     if not zip_path:
-        jsons = list(workdir.glob("*.json"))
+        jsons = list(workdir.glob(f"{prefix}*.json"))
         if not jsons:
             if not keep_workdir:
                 _cleanup_owned(owned_tmpdir)
@@ -344,7 +455,7 @@ def run_bloodhound_python(
         persist_dir = Path(os.path.expanduser("~/.kittysploit/bloodhound_collect"))
         persist_dir.mkdir(parents=True, exist_ok=True)
         final_zip = persist_dir / f"{prefix}BloodHound.zip"
-        packed = _zip_json_outputs(workdir, final_zip)
+        packed = _zip_json_outputs(workdir, final_zip, prefix)
         if not keep_workdir:
             _cleanup_owned(owned_tmpdir)
             owned_tmpdir = None
@@ -357,6 +468,7 @@ def run_bloodhound_python(
                 "collection": collection_norm,
                 "domain": domain,
                 "cli": cli,
+                "backend": "python",
                 "stdout": stdout,
                 "stderr": stderr,
                 "command": preview,
@@ -371,6 +483,7 @@ def run_bloodhound_python(
             "collection": collection_norm,
             "domain": domain,
             "cli": cli,
+            "backend": "python",
             "stdout": stdout,
             "stderr": stderr,
             "command": preview,
@@ -395,6 +508,7 @@ def run_bloodhound_python(
         "collection": collection_norm,
         "domain": domain,
         "cli": cli,
+        "backend": "python",
         "stdout": stdout,
         "stderr": stderr,
         "command": preview,
@@ -416,7 +530,7 @@ def collect_and_merge_kb(
     replace: bool = True,
     **kwargs: Any,
 ) -> Dict[str, Any]:
-    """Run BloodHound.py then merge into agent knowledge_base attack_graph."""
+    """Collect AD graph data, then merge it into the agent knowledge base."""
     from lib.protocols.ldap.ad_graph_import import merge_bloodhound_into_kb
 
     result = run_bloodhound_python(
@@ -457,5 +571,7 @@ __all__ = [
     "resolve_bloodhound_cli",
     "run_bloodhound_python",
     "collect_and_merge_kb",
+    "_bloodhound_backend_pref",
+    "_should_use_native_collect",
     "_collect_lock",
 ]

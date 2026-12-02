@@ -80,6 +80,27 @@ def parse_arguments():
         help='SSL private key PEM file (or KITTYSPLOIT_SSL_KEY)',
     )
 
+    # Headless Telegram bot (keeps process alive for remote control)
+    parser.add_argument(
+        '--telegram',
+        action='store_true',
+        help='Start Telegram bot and keep running (no interactive CLI)',
+    )
+    parser.add_argument(
+        '--telegram-dangerous-consent',
+        action='store_true',
+        help='Allow risky console commands from Telegram (/cmd, plain lines)',
+    )
+    parser.add_argument('--telegram-token', default='', help='Telegram bot token override')
+    parser.add_argument(
+        '--telegram-chat-id',
+        action='append',
+        type=int,
+        dest='telegram_chat_ids',
+        default=None,
+        help='Authorized Telegram chat ID (repeatable)',
+    )
+
     # Embedded proxy options for kittyconsole
     parser.add_argument('--proxy', action='store_true', help='Start integrated proxy with interactive CLI')
     parser.add_argument('--proxy-host', default='127.0.0.1', help='Proxy bind host (default: 127.0.0.1)')
@@ -302,13 +323,40 @@ def main():
             print_error(f"Error starting API server: {str(e)}")
             return
 
+    if getattr(args, "telegram", False):
+        try:
+            from interfaces.telegram_bot import start_telegram_service
+
+            dangerous = bool(getattr(args, "telegram_dangerous_consent", False)) or (
+                os.environ.get("KITTYSPLOIT_TELEGRAM_DANGEROUS_CONSENT", "").strip().lower()
+                in ("1", "true", "yes", "on")
+            )
+            service = start_telegram_service(
+                framework,
+                bot_token=getattr(args, "telegram_token", "") or "",
+                allowed_chat_ids=getattr(args, "telegram_chat_ids", None),
+                dangerous_consent=dangerous,
+            )
+            framework._telegram_console = {"service": service, "started_at": time.time()}
+            print_success("Telegram bot started (headless). Send /help from an authorized chat.")
+            print_info("SSH persistence: run this command inside tmux/screen/systemd.")
+            _serve_until_stopped(service, "Telegram bot")
+            return
+        except ValueError as exc:
+            print_error(str(exc))
+            return
+        except Exception as exc:
+            print_error(f"Error starting Telegram bot: {exc}")
+            return
+
     # Direct command mode (e.g. kittysploit agent target.com)
     if args.command:
         session = Session()
         output_handler = OutputHandler()
         command_registry = CommandRegistry(framework, session, output_handler)
+        setattr(framework, "_command_user_error_shown", False)
         ok = command_registry.execute_command(args.command, args.command_args, framework=framework)
-        if not ok:
+        if not ok and not getattr(framework, "_command_user_error_shown", False):
             print_error(f"Command '{args.command}' failed")
         return
 

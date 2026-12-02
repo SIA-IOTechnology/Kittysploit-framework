@@ -43,6 +43,8 @@ kittysploit                      # if pip-installed
 | `--proxy-host`, `--proxy-port`, `--proxy-mode http\|socks` | Proxy bind settings |
 | `-r`, `--rpc` / `-a`, `--api` | Start RPC (8888) or API (5000) server |
 | `--api-key` or `KITTYSPLOIT_API_KEY` | Required for RPC/API |
+| `--telegram` | Headless: Telegram bot only (keeps process alive) |
+| `--telegram-chat-id`, `--telegram-token`, `--telegram-dangerous-consent` | Telegram headless options |
 | `-v`, `--version` | Print version |
 
 ### One-shot commands (no interactive prompt)
@@ -129,6 +131,9 @@ host --add 10.0.0.15
 host --list
 vuln --list
 
+scope status                    # default: enforcement **off** → any target OK
+scope disable                   # same as default (no allowlist checks)
+scope open                      # lab: enforcement **on** but allow-all (0.0.0.0/0 + *)
 scope enable
 scope allow ip 10.0.0.0/24
 scope allow domain *.client.example
@@ -593,6 +598,54 @@ python3 kittymcp_server.py --transport stdio --accept-charter
 kittymcp-client "scan example.com"
 ```
 
+### Telegram (remote control)
+
+Configure `~/.kittysploit/telegram.toml` (or run `telegram config` in the console):
+
+```toml
+[telegram]
+bot_token = "123456:ABC..."
+allowed_chat_ids = [123456789]
+dangerous_consent = false
+```
+
+**Interactive console** (listeners, sessions, and modules stay in the same process):
+
+```text
+telegram start
+telegram start --chat-id 123456789 --dangerous-consent
+telegram status
+telegram stop
+```
+
+From Telegram: `/menu`, `/sessions` → **Open shell chat** (messages = session commands; quick buttons); `/unfocus`; bottom bar Menu/Sessions/Status.
+
+**Panels:** `/menu`, `/services` — inline control for `browser_server`, `proxy`, `mcp`, `tor`, module shortcuts, listen.
+
+**Viewer** (default): status panels, `browser_server status`, search, show, use, set.
+
+**Operator** (`telegram start --role operator`): start/stop services, `run`, `/listen <port>`, `/exec`, `/kill`.
+
+**Headless** (no CLI prompt — good inside tmux/systemd):
+
+```bash
+python3 kittyconsole.py -q --telegram --telegram-chat-id 123456789
+```
+
+**Keep running after SSH disconnect** — the SSH session is not the framework; detach the *host process*:
+
+```bash
+tmux new -s kitty
+cd Kittysploit-framework
+python3 kittyconsole.py -q --telegram    # or: python3 kittyconsole.py then telegram start
+# Ctrl+B then D to detach — Telegram keeps polling
+tmux attach -t kitty
+```
+
+Alternatives: `screen -S kitty`, `nohup python3 kittyconsole.py -q --telegram >> ~/.kittysploit/telegram.log 2>&1 &`, or a `systemd` user service.
+
+Only targets you own or are explicitly authorized to test. Restrict `allowed_chat_ids`; enable `dangerous_consent` only when you need `/cmd run` remotely.
+
 ### Docker lab environments
 
 ```bash
@@ -617,6 +670,10 @@ lab
 | `KITTYSPLOIT_MCP_ACCEPT_CHARTER` | Non-interactive charter acceptance |
 | `KITTYMCP_OLLAMA_*` | MCP Ollama settings |
 | `KITTYSPLOIT_NO_COLOR` | Disable colored output |
+| `KITTYSPLOIT_TELEGRAM_BOT_TOKEN` | Telegram bot token |
+| `KITTYSPLOIT_TELEGRAM_ALLOWED_CHAT_IDS` | Comma-separated authorized chat IDs |
+| `KITTYSPLOIT_TELEGRAM_DANGEROUS_CONSENT` | Allow risky commands from Telegram |
+| `KITTYSPLOIT_SCOPE_OPEN` | On startup: apply `scope open` (allow-all allowlist with audit) |
 
 User data is stored under `~/.kittysploit/` (history, TLS certs, agent runs, etc.).
 

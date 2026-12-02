@@ -1,7 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""Shared helpers for GCP API post modules."""
+"""Shared helpers for GCP API post-exploitation modules.
+
+Post modules that talk to Google Cloud through the framework **GCP API console**
+(``whoami``, ``get``, ``post`` commands) mix in :class:`GcpPostMixin`.
+
+The mixin wraps console I/O via :func:`parse_gcp_console_output`, batches IAM
+permission tests, maps effective roles to :data:`PRIVESC_PATH_RULES`, and
+implements operators for metadata, Cloud Build, Run, and Secret Manager.
+
+Requires an authenticated GCP session on the target; paths are evaluated against
+the active project in ``whoami`` unless a ``project_id`` argument is passed.
+"""
 
 from __future__ import annotations
 
@@ -149,7 +160,15 @@ _HTTP_PREFIX = re.compile(r"^HTTP\s+(\d+)\s+(\S+)\s*\n?", re.MULTILINE)
 
 
 def parse_gcp_console_output(text: str) -> Tuple[Optional[int], str, Any]:
-    """Parse ``HTTP <code> <url>\\n<body>`` returned by the GCP API console."""
+    """Parse GCP console output of the form ``HTTP <status> <url>\\n<body>``.
+
+    Args:
+        text: Raw console string from ``cmd_execute``.
+
+    Returns:
+        Tuple ``(status_code, url, body)``. ``body`` is JSON when parseable;
+        ``status_code`` may be ``None`` for non-HTTP payloads.
+    """
     raw = (text or "").strip()
     if not raw:
         return None, "", None
@@ -173,12 +192,28 @@ def parse_gcp_console_output(text: str) -> Tuple[Optional[int], str, Any]:
 
 
 class GcpPostMixin:
-    """Mixin providing GCP API console helpers for post modules."""
+    """Mixin for post modules that drive the in-session GCP REST console."""
 
     def _gcp_execute(self, command: str) -> str:
+        """Run a single GCP console command and return stripped stdout.
+
+        Args:
+            command: Console verb plus arguments (e.g. ``whoami``, ``get https://...``).
+
+        Returns:
+            Console text output.
+        """
         return (self.cmd_execute(command) or "").strip()
 
     def _gcp_request(self, command: str) -> Dict[str, Any]:
+        """Execute a console command and normalize HTTP status, URL, and JSON body.
+
+        Args:
+            command: Full console command line.
+
+        Returns:
+            Dict with ``status_code``, ``url``, ``body``, ``ok``, and ``raw``.
+        """
         output = self._gcp_execute(command)
         status, url, body = parse_gcp_console_output(output)
         ok = status is not None and 200 <= status < 300
@@ -191,35 +226,89 @@ class GcpPostMixin:
         }
 
     def _gcp_get(self, url: str) -> Dict[str, Any]:
+        """Issue ``get <url>`` against the GCP console.
+
+        Args:
+            url: Absolute HTTPS Google API URL.
+
+        Returns:
+            Parsed response dict from :meth:`_gcp_request`.
+        """
         return self._gcp_request(f"get {url}")
 
     def _gcp_post(self, url: str, payload: Optional[dict] = None) -> Dict[str, Any]:
+        """Issue ``post <url> [json]`` against the GCP console.
+
+        Args:
+            url: Absolute HTTPS Google API URL.
+            payload: Optional JSON-serializable body.
+
+        Returns:
+            Parsed response dict from :meth:`_gcp_request`.
+        """
         if payload is None:
             return self._gcp_request(f"post {url}")
         return self._gcp_request(f"post {url} {json.dumps(payload, separators=(',', ':'))}")
 
     def _gcp_whoami(self) -> Dict[str, Any]:
+        """Return the console ``whoami`` JSON (project, client email, scopes).
+
+        Returns:
+            Dict body on success, or ``{}``.
+        """
         result = self._gcp_request("whoami")
         body = result.get("body")
         return body if isinstance(body, dict) else {}
 
     def _gcp_project_id(self) -> str:
+        """Active GCP project id from ``whoami``.
+
+        Returns:
+            Project id string, or empty if unknown.
+        """
         whoami = self._gcp_whoami()
         return str(whoami.get("project_id") or "").strip()
 
     def _gcp_client_email(self) -> str:
+        """Service account or user email from ``whoami``.
+
+        Returns:
+            Email address, or empty string.
+        """
         whoami = self._gcp_whoami()
         return str(whoami.get("client_email") or "").strip()
 
     def _gcp_member(self) -> str:
+        """IAM member string for the current principal (``serviceAccount:...``).
+
+        Returns:
+            IAM binding prefix + email, or ``""``.
+        """
         email = self._gcp_client_email()
         return f"serviceAccount:{email}" if email else ""
 
     @staticmethod
     def _quote_project(project_id: str) -> str:
+        """URL-encode a project id for path segments.
+
+        Args:
+            project_id: GCP project id.
+
+        Returns:
+            Percent-encoded project id safe for URLs.
+        """
         return quote(project_id, safe="")
 
     def _project_test_iam_permissions(self, project_id: str, permissions: List[str]) -> List[str]:
+        """Call ``testIamPermissions`` in batches of 100.
+
+        Args:
+            project_id: Target project.
+            permissions: Permission strings to test.
+
+        Returns:
+            Sorted list of granted permission names.
+        """
         granted: List[str] = []
         url = (
             f"https://cloudresourcemanager.googleapis.com/v1/projects/"
@@ -236,6 +325,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _flatten_compute_instances(body: Any) -> List[dict]:
+        """Normalize aggregated and zonal Compute ``instances.list`` payloads.
+
+        Args:
+            body: JSON body from a list-instances API call.
+
+        Returns:
+            Flat list of instance resource dicts.
+        """
         if not isinstance(body, dict):
             return []
         items = body.get("items")
@@ -254,6 +351,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _summarize_bindings(iam_policy: Any) -> Dict[str, Any]:
+        """Count IAM bindings and collect unique roles and members.
+
+        Args:
+            iam_policy: IAM policy resource or partial dict.
+
+        Returns:
+            Summary with ``binding_count``, ``roles``, and ``members``.
+        """
         if not isinstance(iam_policy, dict):
             return {"binding_count": 0, "roles": [], "members": []}
         bindings = iam_policy.get("bindings") or []
@@ -273,17 +378,49 @@ class GcpPostMixin:
         }
 
     def _gcp_body(self, command: str) -> Any:
+        """Return only the parsed JSON body from a console command.
+
+        Args:
+            command: Console command line.
+
+        Returns:
+            Parsed body (any JSON type), or ``None``.
+        """
         result = self._gcp_request(command)
         return result.get("body")
 
     def _gcp_body_dict(self, command: str) -> Dict[str, Any]:
+        """Like :meth:`_gcp_body` but coerces non-dicts to ``{}``.
+
+        Args:
+            command: Console command line.
+
+        Returns:
+            Object dict when the body is a JSON object.
+        """
         body = self._gcp_body(command)
         return body if isinstance(body, dict) else {}
 
     def _gcp_get_body(self, url: str) -> Any:
+        """HTTP GET via console and return the parsed body only.
+
+        Args:
+            url: Absolute Google API URL.
+
+        Returns:
+            Parsed response body.
+        """
         return self._gcp_get(url).get("body")
 
     def _gcp_iam_bindings(self, policy: Optional[Any] = None) -> List[dict]:
+        """Extract ``bindings`` from an IAM policy or current console policy.
+
+        Args:
+            policy: Optional policy dict/list; defaults to console ``iam_policy``.
+
+        Returns:
+            List of binding dicts.
+        """
         if policy is None:
             policy = self._gcp_body_dict("iam_policy")
         if isinstance(policy, list):
@@ -294,6 +431,15 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_to_int(value: Any, default_value: int) -> int:
+        """Parse an integer with a minimum of 1.
+
+        Args:
+            value: User or API string.
+            default_value: Fallback when parsing fails.
+
+        Returns:
+            Positive integer.
+        """
         try:
             return max(1, int(str(value).strip()))
         except Exception:
@@ -301,6 +447,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_as_list(value: Any) -> List[Any]:
+        """Wrap scalars as a one-element list; pass lists through.
+
+        Args:
+            value: Scalar or list from API JSON.
+
+        Returns:
+            List representation.
+        """
         if value is None:
             return []
         if isinstance(value, list):
@@ -309,6 +463,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_is_public_member(member: Any) -> bool:
+        """Return whether an IAM member grants access to the public internet.
+
+        Args:
+            member: IAM member string (e.g. ``allUsers``).
+
+        Returns:
+            ``True`` for world-readable principals.
+        """
         member_s = str(member or "").strip()
         if member_s in PUBLIC_MEMBERS:
             return True
@@ -316,6 +478,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_is_primitive_role(role: Any) -> bool:
+        """Detect owner/editor-style primitive roles.
+
+        Args:
+            role: IAM role name.
+
+        Returns:
+            ``True`` for high-privilege primitive roles.
+        """
         role_s = str(role or "").strip()
         if role_s in PRIMITIVE_ROLES:
             return True
@@ -323,9 +493,27 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_permission_matches(permission: str, pattern: str) -> bool:
+        """Case-sensitive glob match for IAM permission names.
+
+        Args:
+            permission: Granted permission string.
+            pattern: Glob pattern (e.g. ``compute.instances.*``).
+
+        Returns:
+            Whether the permission matches the pattern.
+        """
         return fnmatch.fnmatchcase(str(permission).lower(), str(pattern).lower())
 
     def _gcp_roles_for_member(self, member_email: str, bindings: Optional[List[dict]] = None) -> List[str]:
+        """List IAM roles bound to a principal email.
+
+        Args:
+            member_email: User or service account email.
+            bindings: Optional binding list; uses console policy when omitted.
+
+        Returns:
+            Sorted unique role names.
+        """
         if bindings is None:
             bindings = self._gcp_iam_bindings()
         elif isinstance(bindings, dict):
@@ -345,6 +533,14 @@ class GcpPostMixin:
         return sorted(set(roles))
 
     def _gcp_fetch_role_permissions(self, role_name: str) -> Set[str]:
+        """Resolve a role to its ``includedPermissions`` via IAM API.
+
+        Args:
+            role_name: Predefined or custom role id/path.
+
+        Returns:
+            Set of permission strings, empty on failure.
+        """
         role_name = str(role_name or "").strip()
         if not role_name:
             return set()
@@ -360,6 +556,15 @@ class GcpPostMixin:
     def _gcp_collect_effective_permissions(
         self, member_email: str, bindings: Optional[List[dict]] = None
     ) -> Dict[str, Any]:
+        """Expand IAM roles for a member into an effective permission set.
+
+        Args:
+            member_email: Principal to evaluate.
+            bindings: Optional policy bindings.
+
+        Returns:
+            Dict with ``roles``, ``permissions``, and per-role ``role_permissions``.
+        """
         roles = self._gcp_roles_for_member(member_email, bindings=bindings)
         permissions: Set[str] = set()
         role_map: Dict[str, List[str]] = {}
@@ -374,6 +579,15 @@ class GcpPostMixin:
         return {"roles": roles, "permissions": permissions, "role_permissions": role_map}
 
     def _gcp_has_permission(self, effective_permissions: Set[str], pattern: str) -> bool:
+        """Check whether any effective permission matches a glob pattern.
+
+        Args:
+            effective_permissions: Expanded permission set (may include ``*``).
+            pattern: Glob pattern to test.
+
+        Returns:
+            ``True`` when owner/editor wildcard or a match exists.
+        """
         if "*" in effective_permissions:
             return True
         for perm in effective_permissions:
@@ -382,6 +596,15 @@ class GcpPostMixin:
         return False
 
     def _gcp_matching_permissions(self, effective_permissions: Set[str], patterns: List[str]) -> List[str]:
+        """Return permissions that satisfy any of the given patterns.
+
+        Args:
+            effective_permissions: Expanded permission set.
+            patterns: Glob patterns.
+
+        Returns:
+            Sorted unique matching permission names.
+        """
         matched: List[str] = []
         for pattern in patterns:
             for perm in effective_permissions:
@@ -390,6 +613,15 @@ class GcpPostMixin:
         return sorted(set(matched))
 
     def _gcp_identify_privesc_paths(self, effective_permissions: Set[str], principal: str) -> List[dict]:
+        """Map effective IAM permissions to known privilege-escalation paths.
+
+        Args:
+            effective_permissions: Permissions for ``principal``.
+            principal: Display name or email for reporting.
+
+        Returns:
+            List of matched :data:`PRIVESC_PATH_RULES` entries with metadata.
+        """
         paths: List[dict] = []
         for rule in PRIVESC_PATH_RULES:
             if any(not self._gcp_has_permission(effective_permissions, req) for req in rule["required"]):
@@ -415,6 +647,14 @@ class GcpPostMixin:
         return paths
 
     def _gcp_public_bindings(self, bindings: Optional[List[dict]] = None) -> List[dict]:
+        """Find IAM bindings that include public members.
+
+        Args:
+            bindings: Optional binding list; uses console policy when omitted.
+
+        Returns:
+            List of ``{role, members}`` findings.
+        """
         findings: List[dict] = []
         binding_list = bindings if bindings is not None else self._gcp_iam_bindings()
         for binding in binding_list:
@@ -430,6 +670,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_firewall_is_public_source(source_ranges: Any) -> bool:
+        """Return whether firewall source ranges include the open internet.
+
+        Args:
+            source_ranges: ``sourceRanges`` field from a firewall rule.
+
+        Returns:
+            ``True`` if ``0.0.0.0/0`` or equivalent is present.
+        """
         for src in GcpPostMixin._gcp_as_list(source_ranges):
             if str(src).strip() in ("0.0.0.0/0", "::/0", "0.0.0.0"):
                 return True
@@ -437,6 +685,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_sensitive_ports(ports: Any) -> List[str]:
+        """Filter firewall port specs for commonly abused services.
+
+        Args:
+            ports: Port strings or ranges from a firewall rule.
+
+        Returns:
+            Matching port tokens, or ``['all']`` when rule allows all ports.
+        """
         sensitive = {
             "22", "23", "3389", "3306", "5432", "6379", "9200", "27017",
             "8080", "8443", "445", "139", "111", "2049",
@@ -452,6 +708,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_instance_external_ip(instance: dict) -> str:
+        """Read the first NAT external IP from a Compute instance resource.
+
+        Args:
+            instance: Compute Engine instance dict.
+
+        Returns:
+            NAT IP string, or empty when none is attached.
+        """
         for iface in GcpPostMixin._gcp_as_list((instance or {}).get("networkInterfaces")):
             for access in GcpPostMixin._gcp_as_list(iface.get("accessConfigs")):
                 ip = access.get("natIP") or access.get("natIp")
@@ -461,6 +725,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_instance_service_account(instance: dict) -> str:
+        """Extract the attached service account email from an instance.
+
+        Args:
+            instance: Compute Engine instance dict.
+
+        Returns:
+            Service account email, or ``""``.
+        """
         if not isinstance(instance, dict):
             return ""
         sa = GcpPostMixin._gcp_as_list((instance or {}).get("serviceAccounts"))
@@ -470,6 +742,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_instance_full_scope(instance: dict) -> bool:
+        """Return whether the instance SA has ``cloud-platform`` scope.
+
+        Args:
+            instance: Compute Engine instance dict.
+
+        Returns:
+            ``True`` when full cloud-platform scope is present.
+        """
         sa = (instance or {}).get("serviceAccounts") or []
         if not sa:
             return False
@@ -478,10 +758,26 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_bucket_name(bucket: dict) -> str:
+        """Resolve a storage bucket display name from API metadata.
+
+        Args:
+            bucket: GCS bucket resource dict.
+
+        Returns:
+            Bucket name or id string.
+        """
         return str((bucket or {}).get("name") or (bucket or {}).get("id") or "")
 
     @staticmethod
     def _gcp_output_relpath(path: str) -> str:
+        """Normalize operator output paths under the module output directory.
+
+        Args:
+            path: User-provided relative path.
+
+        Returns:
+            Sanitized relative path without leading ``output/``, or ``""``.
+        """
         raw = str(path or "").strip()
         if not raw or os.path.isabs(raw):
             return ""
@@ -491,6 +787,16 @@ class GcpPostMixin:
         return normalized
 
     def _gcp_export_json(self, path: str, payload: Any, *, default_name: str = "") -> str:
+        """Write JSON findings to the module output directory.
+
+        Args:
+            path: Preferred relative output path.
+            payload: JSON-serializable data.
+            default_name: Fallback filename when ``path`` is invalid.
+
+        Returns:
+            Absolute saved path, or ``""`` on failure.
+        """
         relpath = self._gcp_output_relpath(path) or self._gcp_output_relpath(default_name)
         if not relpath:
             return ""
@@ -500,6 +806,16 @@ class GcpPostMixin:
         return self.output_dir_path(relpath)
 
     def _gcp_export_text(self, path: str, content: str, *, default_name: str = "") -> str:
+        """Write plain text to the module output directory.
+
+        Args:
+            path: Preferred relative output path.
+            content: Text body.
+            default_name: Fallback filename.
+
+        Returns:
+            Absolute saved path, or ``""`` on failure.
+        """
         relpath = self._gcp_output_relpath(path) or self._gcp_output_relpath(default_name)
         if not relpath:
             return ""
@@ -509,6 +825,15 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_mask_value(value: Any, mask: bool = True) -> str:
+        """Redact secrets for console display while preserving length hints.
+
+        Args:
+            value: String or JSON-serializable value.
+            mask: When ``False``, return the full string.
+
+        Returns:
+            Masked or plaintext representation.
+        """
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
         text = str(text or "")
         if not mask:
@@ -525,6 +850,17 @@ class GcpPostMixin:
         max_items: int = 100,
         params: Optional[dict] = None,
     ) -> List[dict]:
+        """Follow ``nextPageToken`` for list APIs via console GET.
+
+        Args:
+            url: List endpoint URL without query string.
+            items_key: JSON field holding the page items (e.g. ``instances``).
+            max_items: Maximum records to collect.
+            params: Extra query parameters for every page.
+
+        Returns:
+            Up to ``max_items`` resource dicts.
+        """
         collected: List[dict] = []
         page_token = ""
         base_params = dict(params or {})
@@ -555,6 +891,15 @@ class GcpPostMixin:
     def _gcp_test_permissions(
         self, permissions: List[str], project_id: Optional[str] = None
     ) -> List[str]:
+        """Test IAM permissions for the active or given project.
+
+        Args:
+            permissions: Permission names to test.
+            project_id: Override project; defaults to :meth:`_gcp_project_id`.
+
+        Returns:
+            Granted permissions (batched via :meth:`_project_test_iam_permissions`).
+        """
         pid = project_id or self._gcp_project_id()
         if not pid or not permissions:
             return []
@@ -567,6 +912,16 @@ class GcpPostMixin:
         scopes: Optional[List[str]] = None,
         lifetime: str = "3600s",
     ) -> Dict[str, Any]:
+        """Call IAM Credentials ``generateAccessToken`` for service account impersonation.
+
+        Args:
+            service_account_email: Target SA email.
+            scopes: OAuth scopes; defaults to ``cloud-platform``.
+            lifetime: Token lifetime string (e.g. ``3600s``).
+
+        Returns:
+            Dict with ``success``, token fields, or ``error``.
+        """
         scope_list = [item.strip() for item in (scopes or []) if item.strip()]
         payload = {
             "scope": scope_list or ["https://www.googleapis.com/auth/cloud-platform"],
@@ -590,6 +945,14 @@ class GcpPostMixin:
         return {"target": service_account_email, "success": False, "error": error}
 
     def _gcp_access_secret_version(self, version_name: str) -> Dict[str, Any]:
+        """Access a Secret Manager version and decode base64 payload data.
+
+        Args:
+            version_name: Full resource name of the secret version.
+
+        Returns:
+            Dict with ``success``, decoded ``payload``, and version ``name``.
+        """
         result = self._gcp_post(
             f"https://secretmanager.googleapis.com/v1/{version_name}:access",
             {},
@@ -608,6 +971,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_mask_token(token: str) -> str:
+        """Shorten and mask OAuth or API tokens for safe logging.
+
+        Args:
+            token: Raw token string.
+
+        Returns:
+            Truncated masked form.
+        """
         text = str(token or "")
         if len(text) <= 12:
             return "*" * len(text)
@@ -615,6 +986,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_normalize_member(member: str) -> str:
+        """Ensure IAM member strings use ``user:`` or ``serviceAccount:`` prefixes.
+
+        Args:
+            member: Email or partially qualified member.
+
+        Returns:
+            Canonical IAM member identifier.
+        """
         member_s = str(member or "").strip()
         if not member_s:
             return ""
@@ -628,6 +1007,16 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_merge_iam_binding(policy: dict, role: str, member: str) -> dict:
+        """Add a member to a role binding, creating the binding if needed.
+
+        Args:
+            policy: IAM policy dict with ``bindings``.
+            role: IAM role name.
+            member: Principal to grant.
+
+        Returns:
+            Updated policy copy.
+        """
         policy = dict(policy or {})
         bindings = [dict(item) for item in (policy.get("bindings") or [])]
         member = GcpPostMixin._gcp_normalize_member(member)
@@ -645,6 +1034,14 @@ class GcpPostMixin:
         return policy
 
     def _gcp_get_project_iam_policy(self, project_id: str) -> Dict[str, Any]:
+        """Fetch project-level IAM policy via Resource Manager API.
+
+        Args:
+            project_id: GCP project id.
+
+        Returns:
+            ``{ok, policy}`` or ``{ok: False, error}``.
+        """
         url = (
             f"https://cloudresourcemanager.googleapis.com/v1/projects/"
             f"{self._quote_project(project_id)}:getIamPolicy"
@@ -656,6 +1053,15 @@ class GcpPostMixin:
         return {"ok": False, "error": result.get("raw") or body}
 
     def _gcp_set_project_iam_policy(self, project_id: str, policy: dict) -> Dict[str, Any]:
+        """Apply a project IAM policy (requires ``setIamPolicy`` permission).
+
+        Args:
+            project_id: GCP project id.
+            policy: Full IAM policy resource.
+
+        Returns:
+            ``{ok, policy}`` or error dict.
+        """
         url = (
             f"https://cloudresourcemanager.googleapis.com/v1/projects/"
             f"{self._quote_project(project_id)}:setIamPolicy"
@@ -667,6 +1073,15 @@ class GcpPostMixin:
         return {"ok": False, "error": result.get("raw") or body}
 
     def _gcp_get_service_account_iam_policy(self, project_id: str, email: str) -> Dict[str, Any]:
+        """Read IAM policy on a service account resource.
+
+        Args:
+            project_id: Project owning the SA.
+            email: Service account email.
+
+        Returns:
+            ``{ok, policy}`` or error dict.
+        """
         encoded = quote(str(email).strip(), safe="")
         url = (
             f"https://iam.googleapis.com/v1/projects/{self._quote_project(project_id)}"
@@ -681,6 +1096,16 @@ class GcpPostMixin:
     def _gcp_set_service_account_iam_policy(
         self, project_id: str, email: str, policy: dict
     ) -> Dict[str, Any]:
+        """Set IAM policy on a service account (token creator / impersonation).
+
+        Args:
+            project_id: Project owning the SA.
+            email: Service account email.
+            policy: IAM policy resource.
+
+        Returns:
+            ``{ok, policy}`` or error dict.
+        """
         encoded = quote(str(email).strip(), safe="")
         url = (
             f"https://iam.googleapis.com/v1/projects/{self._quote_project(project_id)}"
@@ -700,6 +1125,17 @@ class GcpPostMixin:
         key_algorithm: str = "KEY_ALG_RSA_2048",
         private_key_type: str = "TYPE_GOOGLE_CREDENTIALS_FILE",
     ) -> Dict[str, Any]:
+        """Create a new JSON key for a service account.
+
+        Args:
+            project_id: Project owning the SA.
+            email: Service account email.
+            key_algorithm: IAM key algorithm enum.
+            private_key_type: Output key format enum.
+
+        Returns:
+            ``{ok, key}`` including private key material when successful.
+        """
         encoded = quote(str(email).strip(), safe="")
         url = (
             f"https://iam.googleapis.com/v1/projects/{self._quote_project(project_id)}"
@@ -722,6 +1158,16 @@ class GcpPostMixin:
         audience: str = "",
         include_email: bool = True,
     ) -> Dict[str, Any]:
+        """Generate an OIDC ID token via IAM Credentials (workload / SA pivot).
+
+        Args:
+            service_account_email: SA to sign the token.
+            audience: Optional token audience.
+            include_email: Whether to embed email claim.
+
+        Returns:
+            Success dict with ``token`` or failure with ``error``.
+        """
         payload: Dict[str, Any] = {"includeEmail": bool(include_email)}
         if audience:
             payload["audience"] = str(audience)
@@ -743,6 +1189,15 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_append_ssh_metadata_entry(items, entry: str) -> List[dict]:
+        """Merge an SSH public key line into Compute metadata ``items``.
+
+        Args:
+            items: Existing metadata item list.
+            entry: ``username:ssh-rsa AAAA...`` line.
+
+        Returns:
+            Updated metadata items including ``ssh-keys``.
+        """
         items = [dict(item) for item in (items or [])]
         ssh_entry = None
         for item in items:
@@ -760,6 +1215,15 @@ class GcpPostMixin:
         return items
 
     def _gcp_add_ssh_key_project_metadata(self, project_id: str, entry: str) -> Dict[str, Any]:
+        """Inject SSH key into project common instance metadata.
+
+        Args:
+            project_id: Target project.
+            entry: SSH public key metadata line.
+
+        Returns:
+            API result with ``ok`` flag.
+        """
         encoded_project = self._quote_project(project_id)
         metadata_url = f"https://compute.googleapis.com/compute/v1/projects/{encoded_project}/commonInstanceMetadata"
         current = self._gcp_get(metadata_url)
@@ -782,6 +1246,17 @@ class GcpPostMixin:
     def _gcp_add_ssh_key_instance_metadata(
         self, project_id: str, zone: str, instance_name: str, entry: str
     ) -> Dict[str, Any]:
+        """Inject SSH key into a single VM instance metadata.
+
+        Args:
+            project_id: Project id.
+            zone: Compute zone.
+            instance_name: VM name.
+            entry: SSH public key metadata line.
+
+        Returns:
+            API result including prior ``instance`` on success.
+        """
         encoded_project = self._quote_project(project_id)
         encoded_zone = quote(str(zone).strip(), safe="")
         encoded_instance = quote(str(instance_name).strip(), safe="")
@@ -819,6 +1294,17 @@ class GcpPostMixin:
         key_type: str = "ssh-rsa",
         expiration_usec: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Register an SSH public key via OS Login ``importSshPublicKey``.
+
+        Args:
+            user_email: Google account email.
+            public_key: OpenSSH public key body.
+            key_type: Key algorithm label.
+            expiration_usec: Optional microsecond expiry.
+
+        Returns:
+            ``{ok, body}`` or error dict.
+        """
         payload: Dict[str, Any] = {
             "key": str(public_key or "").strip(),
             "type": str(key_type or "ssh-rsa"),
@@ -835,6 +1321,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_oslogin_posix_username(login_profile: Any) -> str:
+        """Pick the first POSIX username from an OS Login profile response.
+
+        Args:
+            login_profile: OS Login API JSON.
+
+        Returns:
+            Username string or ``""``.
+        """
         if not isinstance(login_profile, dict):
             return ""
         profile = login_profile.get("loginProfile") if "loginProfile" in login_profile else login_profile
@@ -847,6 +1341,16 @@ class GcpPostMixin:
         return ""
 
     def _gcp_get_compute_instance(self, project_id: str, zone: str, instance_name: str) -> Dict[str, Any]:
+        """GET a zonal Compute Engine instance resource.
+
+        Args:
+            project_id: Project id.
+            zone: Compute zone.
+            instance_name: Instance name.
+
+        Returns:
+            ``{ok, instance}`` or error dict.
+        """
         encoded_project = self._quote_project(project_id)
         encoded_zone = quote(str(zone).strip(), safe="")
         encoded_instance = quote(str(instance_name).strip(), safe="")
@@ -861,6 +1365,15 @@ class GcpPostMixin:
         return {"ok": False, "error": result.get("raw") or body}
 
     def _gcp_instance_ip(self, instance: dict, *, internal: bool = False) -> str:
+        """Resolve internal or external primary IP for an instance.
+
+        Args:
+            instance: Compute instance dict.
+            internal: When ``True``, return ``networkIP``; else NAT IP.
+
+        Returns:
+            IP address string.
+        """
         if internal:
             interfaces = self._gcp_as_list((instance or {}).get("networkInterfaces"))
             if interfaces:
@@ -877,6 +1390,18 @@ class GcpPostMixin:
         timeout: str = "600s",
         options: Optional[dict] = None,
     ) -> Dict[str, Any]:
+        """Submit a Cloud Build with arbitrary steps (common pivot primitive).
+
+        Args:
+            project_id: Target project.
+            steps: Cloud Build step dicts.
+            service_account: Optional builder SA email or full resource name.
+            timeout: Build timeout string.
+            options: Extra build options merged into logging defaults.
+
+        Returns:
+            ``{ok, build}`` or error dict.
+        """
         payload: Dict[str, Any] = {
             "steps": steps,
             "timeout": str(timeout or "600s"),
@@ -898,6 +1423,15 @@ class GcpPostMixin:
         return {"ok": False, "error": result.get("raw") or body}
 
     def _gcp_get_cloud_build(self, project_id: str, build_id: str) -> Dict[str, Any]:
+        """Poll a Cloud Build by id.
+
+        Args:
+            project_id: Project id.
+            build_id: Build uuid.
+
+        Returns:
+            ``{ok, build}`` or error dict.
+        """
         encoded = quote(str(build_id).strip(), safe="")
         url = (
             f"https://cloudbuild.googleapis.com/v1/projects/{self._quote_project(project_id)}"
@@ -920,6 +1454,20 @@ class GcpPostMixin:
         service_account: str = "",
         timeout_seconds: int = 300,
     ) -> Dict[str, Any]:
+        """Create a Cloud Run v2 job that runs a shell command in a container.
+
+        Args:
+            project_id: Project id.
+            location: Region (e.g. ``us-central1``).
+            job_id: Desired job id.
+            image: Container image reference.
+            command: Bash command string passed to ``/bin/bash -c``.
+            service_account: Runtime SA email or resource name.
+            timeout_seconds: Job task timeout.
+
+        Returns:
+            ``{ok, job}`` or error dict.
+        """
         container: Dict[str, Any] = {
             "image": str(image or "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"),
             "command": ["/bin/bash", "-c"],
@@ -951,6 +1499,16 @@ class GcpPostMixin:
         return {"ok": False, "error": result.get("raw") or body}
 
     def _gcp_run_cloud_run_job(self, project_id: str, location: str, job_name: str) -> Dict[str, Any]:
+        """Trigger execution of an existing Cloud Run job.
+
+        Args:
+            project_id: Project id (ignored when ``job_name`` is a full resource name).
+            location: Region.
+            job_name: Short job id or ``projects/.../jobs/...`` resource.
+
+        Returns:
+            ``{ok, execution}`` or error dict.
+        """
         if str(job_name).startswith("projects/"):
             url = f"https://run.googleapis.com/v2/{str(job_name).strip()}:run"
         else:
@@ -976,6 +1534,20 @@ class GcpPostMixin:
         service_account: str = "",
         entry_point: str = "main",
     ) -> Dict[str, Any]:
+        """Deploy a Gen2 HTTP function via Cloud Build whose handler runs ``command``.
+
+        Args:
+            project_id: Project id.
+            location: Deploy region.
+            function_name: Function id.
+            command: Shell command executed on each HTTP invoke.
+            runtime: Python runtime id.
+            service_account: Build/runtime SA.
+            entry_point: Python entry point name.
+
+        Returns:
+            Build result plus ``function_url_hint`` on success.
+        """
         sa = str(service_account or "").strip()
         sa_flag = f"--service-account={sa}" if sa else ""
         deploy_cmd = (
@@ -1025,6 +1597,15 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_pivot_listener_config(listener_module: str, options: dict) -> dict:
+        """Package listener metadata for GCP pivot post modules.
+
+        Args:
+            listener_module: Framework listener module path.
+            options: Listener option dict.
+
+        Returns:
+            Normalized pivot descriptor for reporting.
+        """
         return {
             "pivot_type": listener_module.rsplit("/", 1)[-1],
             "listener_module": listener_module,
@@ -1034,6 +1615,15 @@ class GcpPostMixin:
     def _gcp_list_storage_hmac_keys(
         self, project_id: str, *, service_account_email: str = ""
     ) -> List[dict]:
+        """List GCS HMAC keys for interoperability / signing abuse scenarios.
+
+        Args:
+            project_id: Project id.
+            service_account_email: Optional SA filter.
+
+        Returns:
+            HMAC key resource dicts.
+        """
         url = f"https://storage.googleapis.com/storage/v1/projects/{self._quote_project(project_id)}/hmacKeys"
         params: Dict[str, str] = {}
         sa = str(service_account_email or "").strip()
@@ -1042,6 +1632,15 @@ class GcpPostMixin:
         return self._gcp_paginate_get(url, "items", max_items=100, params=params or None)
 
     def _gcp_cloud_sql_users(self, project_id: str, instance_name: str) -> List[dict]:
+        """List Cloud SQL users for an instance.
+
+        Args:
+            project_id: Project id.
+            instance_name: SQL instance name.
+
+        Returns:
+            User resource dicts.
+        """
         quoted = self._quote_project(project_id)
         encoded = quote(str(instance_name).strip(), safe="")
         url = f"https://sqladmin.googleapis.com/v1/projects/{quoted}/instances/{encoded}/users"
@@ -1051,6 +1650,15 @@ class GcpPostMixin:
         return []
 
     def _gcp_cloud_sql_ssl_certs(self, project_id: str, instance_name: str) -> List[dict]:
+        """List SSL client certificates for a Cloud SQL instance.
+
+        Args:
+            project_id: Project id.
+            instance_name: SQL instance name.
+
+        Returns:
+            Certificate metadata dicts.
+        """
         quoted = self._quote_project(project_id)
         encoded = quote(str(instance_name).strip(), safe="")
         url = f"https://sqladmin.googleapis.com/v1/projects/{quoted}/instances/{encoded}/sslCerts"
@@ -1060,6 +1668,15 @@ class GcpPostMixin:
         return []
 
     def _gcp_cloud_sql_instance(self, project_id: str, instance_name: str) -> Dict[str, Any]:
+        """GET a Cloud SQL instance resource.
+
+        Args:
+            project_id: Project id.
+            instance_name: Instance name.
+
+        Returns:
+            ``{ok, instance}`` or error dict.
+        """
         quoted = self._quote_project(project_id)
         encoded = quote(str(instance_name).strip(), safe="")
         url = f"https://sqladmin.googleapis.com/v1/projects/{quoted}/instances/{encoded}"
@@ -1071,6 +1688,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_extract_build_source_refs(source: Any) -> List[dict]:
+        """Normalize Cloud Build ``source`` blocks for reporting.
+
+        Args:
+            source: Build source sub-object.
+
+        Returns:
+            Typed reference dicts (GCS, CSR, Git, etc.).
+        """
         if not isinstance(source, dict):
             return []
         refs: List[dict] = []
@@ -1091,6 +1716,14 @@ class GcpPostMixin:
 
     @staticmethod
     def _gcp_artifact_registry_host(location: str) -> str:
+        """Return the regional Artifact Registry docker hostname.
+
+        Args:
+            location: GCP region id.
+
+        Returns:
+            Host like ``us-central1-docker.pkg.dev``.
+        """
         loc = str(location or "").strip()
         if not loc:
             return ""
@@ -1100,6 +1733,18 @@ class GcpPostMixin:
     def _gcp_artifact_registry_pull_uri(
         location: str, project_id: str, repository: str, package: str, version: str = ""
     ) -> str:
+        """Build a docker pull URI for an Artifact Registry image.
+
+        Args:
+            location: Region.
+            project_id: Project id.
+            repository: Repository id.
+            package: Image name.
+            version: Optional tag or digest.
+
+        Returns:
+            Pull string or ``""`` when inputs are incomplete.
+        """
         host = GcpPostMixin._gcp_artifact_registry_host(location)
         repo = str(repository or "").strip().strip("/")
         pkg = str(package or "").strip().strip("/")
@@ -1110,6 +1755,14 @@ class GcpPostMixin:
         return f"{base}:{ver}" if ver else base
 
     def _gcp_list_firebase_rtdb_instances(self, project_id: str) -> List[dict]:
+        """List Firebase Realtime Database instances in a project.
+
+        Args:
+            project_id: Project id.
+
+        Returns:
+            RTDB instance metadata dicts.
+        """
         url = (
             f"https://firebasedatabase.googleapis.com/v1beta1/projects/"
             f"{self._quote_project(project_id)}/locations/-/instances"
@@ -1117,6 +1770,14 @@ class GcpPostMixin:
         return self._gcp_paginate_get(url, "instances", max_items=50)
 
     def _gcp_firestore_list_collection_ids(self, parent: str) -> List[str]:
+        """List child collection ids under a Firestore document path.
+
+        Args:
+            parent: Document resource path, URL, or relative collection path.
+
+        Returns:
+            Collection id strings.
+        """
         parent = str(parent or "").strip()
         if not parent:
             return []
@@ -1136,6 +1797,15 @@ class GcpPostMixin:
         return []
 
     def _gcp_firestore_list_documents(self, collection_path: str, max_documents: int = 25) -> List[dict]:
+        """Page through documents in a Firestore collection.
+
+        Args:
+            collection_path: Collection path relative to default database.
+            max_documents: Cap on documents returned.
+
+        Returns:
+            Firestore document dicts.
+        """
         project_id = self._gcp_project_id()
         collection_path = str(collection_path or "").strip().strip("/")
         parent = (
@@ -1153,6 +1823,17 @@ class GcpPostMixin:
         max_collections: int = 20,
         collection_filter: str = "",
     ) -> List[dict]:
+        """Walk Firestore collections recursively with depth and count limits.
+
+        Args:
+            max_depth: Maximum subcollection nesting depth.
+            max_documents: Global document budget.
+            max_collections: Global collection visit budget.
+            collection_filter: Optional root collection id; else uses console cache.
+
+        Returns:
+            Loot list of paths, fields, and timestamps.
+        """
         project_id = self._gcp_project_id()
         if not project_id:
             return []
@@ -1206,6 +1887,16 @@ class GcpPostMixin:
         return loot
 
     def _gcp_rtdb_fetch_json(self, database_url: str, path: str = "", shallow: bool = False) -> Dict[str, Any]:
+        """HTTP GET Firebase RTDB ``.json`` endpoint via console.
+
+        Args:
+            database_url: Database base URL.
+            path: Optional subpath under the database root.
+            shallow: When ``True``, adds ``shallow=true``.
+
+        Returns:
+            ``{ok, data, url}`` or error dict.
+        """
         base = str(database_url or "").strip().rstrip("/")
         if not base:
             return {"ok": False, "error": "missing database_url"}
@@ -1220,6 +1911,14 @@ class GcpPostMixin:
         return {"ok": False, "error": result.get("raw") or body, "url": url}
 
     def _gcp_project_ancestry(self, project_id: str) -> List[dict]:
+        """Return folder/organization ancestry for a project.
+
+        Args:
+            project_id: Project id.
+
+        Returns:
+            Ancestor resource dicts.
+        """
         url = (
             f"https://cloudresourcemanager.googleapis.com/v1/projects/"
             f"{self._quote_project(project_id)}:getAncestry"
@@ -1231,6 +1930,14 @@ class GcpPostMixin:
         return []
 
     def _gcp_get_resource_iam_policy(self, resource_name: str) -> Dict[str, Any]:
+        """Fetch IAM policy for project, folder, or organization resources.
+
+        Args:
+            resource_name: Resource name with supported prefix.
+
+        Returns:
+            ``{ok, policy}`` or error dict.
+        """
         resource_name = str(resource_name or "").strip().strip("/")
         if not resource_name:
             return {"ok": False, "error": "missing resource_name"}
@@ -1246,6 +1953,14 @@ class GcpPostMixin:
         return {"ok": False, "error": result.get("raw") or body}
 
     def _gcp_list_deny_policies(self, parent: str) -> List[dict]:
+        """List IAM v2 deny policies under a project/folder/org parent.
+
+        Args:
+            parent: Parent resource id or project id shorthand.
+
+        Returns:
+            Deny policy dicts.
+        """
         parent = str(parent or "").strip().strip("/")
         if not parent:
             return []
@@ -1257,11 +1972,28 @@ class GcpPostMixin:
         return self._gcp_paginate_get(url, "policies", max_items=50)
 
     def _gcp_list_workload_identity_pools(self, project_id: str) -> List[dict]:
+        """List workload identity pools in the project.
+
+        Args:
+            project_id: Project id.
+
+        Returns:
+            Pool resource dicts.
+        """
         quoted = self._quote_project(project_id)
         url = f"https://iam.googleapis.com/v1/projects/{quoted}/locations/global/workloadIdentityPools"
         return self._gcp_paginate_get(url, "workloadIdentityPools", max_items=50)
 
     def _gcp_list_workload_identity_providers(self, project_id: str, pool_id: str) -> List[dict]:
+        """List providers inside a workload identity pool.
+
+        Args:
+            project_id: Project id.
+            pool_id: Pool id.
+
+        Returns:
+            Provider resource dicts.
+        """
         quoted = self._quote_project(project_id)
         pool = quote(str(pool_id).strip(), safe="")
         url = (
@@ -1271,6 +2003,14 @@ class GcpPostMixin:
         return self._gcp_paginate_get(url, "workloadIdentityProviders", max_items=50)
 
     def _gcp_collect_service_account_attachments(self, project_id: str) -> Dict[str, List[dict]]:
+        """Map service account emails to Compute / Run / Functions attachments.
+
+        Args:
+            project_id: Project id (used for URL building in callers).
+
+        Returns:
+            Dict keyed by SA email with resource attachment lists.
+        """
         attachments: Dict[str, List[dict]] = {}
         for instance in self._flatten_compute_instances(self._gcp_body("compute_instances")):
             sa_email = self._gcp_instance_service_account(instance)
@@ -1310,6 +2050,15 @@ class GcpPostMixin:
     def _gcp_members_can_impersonate_sa(
         self, project_id: str, service_account_email: str
     ) -> List[dict]:
+        """List principals with token-creator or SA user roles on a service account.
+
+        Args:
+            project_id: Project id.
+            service_account_email: Target SA email.
+
+        Returns:
+            ``{member, role}`` grant dicts.
+        """
         encoded = quote(str(service_account_email).strip(), safe="")
         url = (
             f"https://iam.googleapis.com/v1/projects/{self._quote_project(project_id)}"
@@ -1342,6 +2091,17 @@ class GcpPostMixin:
         include_exposure: bool = True,
         max_service_accounts: int = 40,
     ) -> Dict[str, Any]:
+        """Build a nodes/edges graph of IAM, privesc, SA, and network relationships.
+
+        Args:
+            principal: Starting user or SA email.
+            include_network: Add public firewall edges when true.
+            include_exposure: Add public IAM binding nodes when true.
+            max_service_accounts: Cap SA nodes enumerated from console cache.
+
+        Returns:
+            Graph dict with ``nodes``, ``edges``, ``project_id``, and ``principal``.
+        """
         project_id = self._gcp_project_id()
         nodes: List[dict] = []
         edges: List[dict] = []

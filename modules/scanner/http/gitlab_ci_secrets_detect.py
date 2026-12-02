@@ -28,6 +28,14 @@ class Module(Scanner, Http_client):
             "cost": 0.9,
             "noise": 0.3,
             "value": 1.2,
+            "chain": {
+                "produces_capabilities": ["cicd_secrets"],
+                "suggested_followups": [
+                    "post/cicd/manage/spawn_session_from_loot",
+                    "listeners/multi/cicd_api",
+                    "post/cicd/gather/scan_pipeline_secrets",
+                ],
+            },
         },
     }
 

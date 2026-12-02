@@ -48,7 +48,11 @@ class Module(Scanner, Http_client):
                 ],
                 'consumes_capabilities': [],
                 'option_bindings': {},
-                'suggested_followups': ['auxiliary/scanner/http/login_page_detector'],
+                'suggested_followups': [
+                    'post/http/llm_prompt_injection_chain',
+                    'post/http/litellm/proxy_admin_privesc_cve_2026_47101',
+                    'auxiliary/scanner/http/login_page_detector',
+                ],
             },
         },
         'references': [

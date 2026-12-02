@@ -12,6 +12,7 @@ from core.models.models import ServiceSecret
 
 _DB_SESSION_KEY = "default"
 SERVICE_VULNERS = "vulners"
+SERVICE_KITTYENGAGE = "kittyengage"
 
 
 class ServiceSecretStore:

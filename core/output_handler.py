@@ -122,7 +122,12 @@ def _safe_stream_write(stream, data) -> None:
             pass
 
 def is_interactive_terminal():
-    return _stream_isatty(sys.stdout) and not os.environ.get('KITTYSPLOIT_NO_COLOR')
+    if os.environ.get("KITTYSPLOIT_NO_COLOR"):
+        return False
+    force = os.environ.get("KITTYSPLOIT_FORCE_COLOR", "").lower()
+    if force in ("1", "true", "yes", "on"):
+        return True
+    return _stream_isatty(sys.stdout)
 
 def set_debug_manager(debug_manager):
     """
@@ -345,13 +350,17 @@ def _resolve_table_max_width(max_width, expand_to_terminal):
     """Widen layout width up to the TTY when requested."""
     if not expand_to_terminal:
         return max_width
+    terminal_cols = None
     try:
-        if _stream_isatty(sys.stdout):
+        env_cols = os.environ.get("KITTYSPLOIT_COLUMNS")
+        if env_cols:
+            terminal_cols = int(env_cols)
+        elif _stream_isatty(sys.stdout):
             terminal_cols = _terminal_size().columns
-            if terminal_cols > max_width:
-                return min(max(terminal_cols - 2, max_width), 400)
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, ValueError, TypeError):
         pass
+    if terminal_cols and terminal_cols > max_width:
+        return min(max(terminal_cols - 2, max_width), 400)
     return max_width
 
 
@@ -756,9 +765,18 @@ class OutputHandler:
         # will NOT be forwarded to per-session callbacks (prevents server logs
         # leaking into terminal windows). Global stdout/stderr callbacks still run.
         self._broadcast_unscoped_to_sessions = False
+        # When True (KittyCosmic web host), do not echo captured stdout/stderr to the
+        # shell that launched the server — only route to web terminal callbacks.
+        self._suppress_host_console = False
 
     def set_broadcast_unscoped_to_sessions(self, enabled: bool):
         self._broadcast_unscoped_to_sessions = bool(enabled)
+
+    def set_suppress_host_console(self, enabled: bool):
+        self._suppress_host_console = bool(enabled)
+
+    def suppress_host_console(self) -> bool:
+        return bool(self._suppress_host_console)
 
     def set_thread_context(self, session_id: str):
         """Bind stdout/stderr output produced by the current thread to a session.
@@ -850,9 +868,11 @@ class OutputHandler:
         # Some libraries may write bytes; normalize here.
         text = _coerce_text(text)
         ctx_session_id = self._get_thread_context()
+        echo_host = not self._suppress_host_console
         with self.lock:
             if is_stderr:
-                _safe_stream_write(self.original_stderr, text)
+                if echo_host:
+                    _safe_stream_write(self.original_stderr, text)
                 # Appeler les callbacks stderr
                 for callback in self.stderr_callbacks:
                     try:
@@ -860,7 +880,8 @@ class OutputHandler:
                     except Exception as e:
                         logging.error(f"Error in stderr callback: {e}")
             else:
-                _safe_stream_write(self.original_stdout, text)
+                if echo_host:
+                    _safe_stream_write(self.original_stdout, text)
                 # Appeler les callbacks stdout
                 for callback in self.stdout_callbacks:
                     try:

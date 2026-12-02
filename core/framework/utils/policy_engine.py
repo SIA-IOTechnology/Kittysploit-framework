@@ -20,6 +20,7 @@ import json
 import time
 import atexit
 import shutil
+import threading
 from typing import Dict, List, Any, Optional, Set, Tuple, Callable
 from dataclasses import dataclass, field, asdict
 from enum import Enum
@@ -30,6 +31,7 @@ import traceback
 from pathlib import Path
 
 from core.encryption_manager import EncryptionManager
+from core.fs.atomic_json import atomic_write_json_file
 from core.output_handler import print_info, print_warning, print_error, print_success, print_status
 
 
@@ -139,6 +141,7 @@ class PolicyEngine:
         self.manifest_cache: Dict[str, ModuleManifest] = {}
         self.manifest_file = os.path.join(self.store_path, "manifests.json")
         self._dirty_persist_count = 0
+        self._manifest_io_lock = threading.Lock()
         self._load_manifests()
         atexit.register(self.flush_manifests)
         self._policy_engine_initialized = True
@@ -435,17 +438,19 @@ class PolicyEngine:
         return None
     
     def _save_manifest(self, manifest: ModuleManifest, *, force_persist: bool = False):
-        self.manifest_cache[manifest.module_path] = manifest
-        self._dirty_persist_count += 1
-        if force_persist or self._dirty_persist_count >= self._PERSIST_BATCH_SIZE:
-            self._persist_manifests()
-            self._dirty_persist_count = 0
+        with self._manifest_io_lock:
+            self.manifest_cache[manifest.module_path] = manifest
+            self._dirty_persist_count += 1
+            if force_persist or self._dirty_persist_count >= self._PERSIST_BATCH_SIZE:
+                self._persist_manifests()
+                self._dirty_persist_count = 0
 
     def flush_manifests(self):
         """Write pending manifest updates to disk."""
-        if self._dirty_persist_count:
-            self._persist_manifests()
-            self._dirty_persist_count = 0
+        with self._manifest_io_lock:
+            if self._dirty_persist_count:
+                self._persist_manifests()
+                self._dirty_persist_count = 0
     
     def _load_manifests(self):
         if not os.path.exists(self.manifest_file):
@@ -484,21 +489,9 @@ class PolicyEngine:
             data = {}
             for path, manifest in list(self.manifest_cache.items()):
                 data[path] = self._manifest_to_dict(manifest)
-
-            tmp_path = f"{self.manifest_file}.tmp"
-            with open(tmp_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, self.manifest_file)
+            atomic_write_json_file(Path(self.manifest_file), data)
         except Exception as e:
             print_error(f"Erreur lors de la sauvegarde des manifestes: {e}")
-            try:
-                tmp_path = f"{self.manifest_file}.tmp"
-                if os.path.exists(tmp_path):
-                    os.remove(tmp_path)
-            except OSError:
-                pass
     
     def _manifest_to_dict(self, manifest: ModuleManifest) -> Dict[str, Any]:
         """Convertit un manifeste en dictionnaire"""

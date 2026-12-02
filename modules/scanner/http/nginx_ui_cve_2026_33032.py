@@ -79,6 +79,9 @@ class Module(Scanner, Http_client):
                 "consumes_capabilities": [],
                 "option_bindings": {},
                 "suggested_followups": [
+                    "listeners/multi/mcp_http",
+                    "post/mcp/gather/tool_inventory",
+                    "post/mcp/gather/stdio_secret_leak",
                     "auxiliary/admin/http/nginx_ui_cve_2026_33032_mcp_bypass",
                 ],
             },

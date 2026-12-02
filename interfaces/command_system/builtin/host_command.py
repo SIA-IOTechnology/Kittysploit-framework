@@ -26,6 +26,22 @@ class HostCommand(BaseCommand):
     def description(self) -> str:
         return "Manage hosts in the database"
 
+    def _resolve_workspace(self, session):
+        from core.models.models import Workspace
+
+        name = "default"
+        if hasattr(self.framework, "get_current_workspace_name"):
+            name = self.framework.get_current_workspace_name() or name
+        elif hasattr(self.framework, "workspace_manager"):
+            current = self.framework.workspace_manager.get_current_workspace()
+            if current is not None:
+                name = current.name
+        workspace = session.query(Workspace).filter(Workspace.name == name).first()
+        if not workspace:
+            print_error(f"Workspace {name!r} not found")
+            return None
+        return workspace
+
     @staticmethod
     def _fmt_date(dt, with_time: bool = False) -> str:
         if not dt:
@@ -149,14 +165,12 @@ Examples:
     def _add_host(self, session, host_ip):
         """Add a new host to the database"""
         try:
-            from core.models.models import Host, Workspace
-            
-            # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            from core.models.models import Host
+
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
-            
+
             # Check if host already exists
             existing_host = session.query(Host).filter(
                 Host.workspace_id == workspace.id,
@@ -191,14 +205,12 @@ Examples:
     def _list_hosts(self, session, parsed_args):
         """List hosts in the database"""
         try:
-            from core.models.models import Host, Workspace
-            
-            # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            from core.models.models import Host
+
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
-            
+
             # Query hosts
             query = session.query(Host).filter(Host.workspace_id == workspace.id)
             hosts = query.limit(parsed_args.limit).all()
@@ -315,9 +327,8 @@ Examples:
             from sqlalchemy import or_
             
             # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
             # Build search query
@@ -448,9 +459,8 @@ Examples:
             from core.models.models import Host, Workspace
             
             # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
             # Query all hosts
@@ -484,11 +494,10 @@ Examples:
     def _add_host_from_data(self, session, host_data):
         """Add host from imported data"""
         try:
-            from core.models.models import Host, Workspace
-            
-            # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
+            from core.models.models import Host
+
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
             # Check if host already exists

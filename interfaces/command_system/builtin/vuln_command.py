@@ -13,6 +13,42 @@ from core.output_handler import print_info, print_success, print_error, print_wa
 
 class VulnCommand(BaseCommand):
     """Command to manage vulnerabilities in the database"""
+
+    def _resolve_workspace(self, session):
+        from core.models.models import Workspace
+
+        name = "default"
+        if hasattr(self.framework, "get_current_workspace_name"):
+            name = self.framework.get_current_workspace_name() or name
+        elif hasattr(self.framework, "workspace_manager"):
+            current = self.framework.workspace_manager.get_current_workspace()
+            if current is not None:
+                name = current.name
+        workspace = session.query(Workspace).filter(Workspace.name == name).first()
+        if not workspace:
+            print_error(f"Workspace {name!r} not found")
+            return None
+        return workspace
+
+    def _vulns_in_workspace_query(self, session, workspace):
+        """Vulnerabilities linked to at least one host in the workspace."""
+        from core.models.models import Vulnerability, Host
+
+        return (
+            session.query(Vulnerability)
+            .join(Vulnerability.hosts)
+            .filter(Host.workspace_id == workspace.id)
+            .distinct()
+        )
+
+    def _get_vulnerability_in_workspace(self, session, workspace, vuln_id):
+        from core.models.models import Vulnerability
+
+        return (
+            self._vulns_in_workspace_query(session, workspace)
+            .filter(Vulnerability.id == vuln_id)
+            .first()
+        )
     
     @property
     def name(self) -> str:
@@ -218,9 +254,8 @@ Examples:
                 return False
             
             # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
             # Host is optional for now
@@ -271,19 +306,15 @@ Examples:
     def _list_vulnerabilities(self, session, parsed_args):
         """List vulnerabilities in the database"""
         try:
-            from core.models.models import Vulnerability, Host, Workspace
-            from sqlalchemy import and_
+            from core.models.models import Vulnerability
             
             # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
-            # Build query
-            query = session.query(Vulnerability)
-            
-            # Apply filters
+            query = self._vulns_in_workspace_query(session, workspace)
+
             if parsed_args.risk_level:
                 query = query.filter(Vulnerability.risk_level == parsed_args.risk_level)
             
@@ -335,9 +366,13 @@ Examples:
         try:
             from core.models.models import Vulnerability
             
-            vuln = session.query(Vulnerability).filter(Vulnerability.id == vuln_id).first()
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
+                return False
+
+            vuln = self._get_vulnerability_in_workspace(session, workspace, vuln_id)
             if not vuln:
-                print_error(f"Vulnerability with ID {vuln_id} not found")
+                print_error(f"Vulnerability with ID {vuln_id} not found in this workspace")
                 return False
             
             session.delete(vuln)
@@ -355,9 +390,13 @@ Examples:
         try:
             from core.models.models import Vulnerability
             
-            vuln = session.query(Vulnerability).filter(Vulnerability.id == vuln_id).first()
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
+                return False
+
+            vuln = self._get_vulnerability_in_workspace(session, workspace, vuln_id)
             if not vuln:
-                print_error(f"Vulnerability with ID {vuln_id} not found")
+                print_error(f"Vulnerability with ID {vuln_id} not found in this workspace")
                 return False
             
             host_label = self._host_label(vuln)
@@ -397,23 +436,21 @@ Examples:
     def _search_vulnerabilities(self, session, parsed_args):
         """Search vulnerabilities by various criteria"""
         try:
-            from core.models.models import Vulnerability, Workspace
+            from core.models.models import Vulnerability
             from sqlalchemy import or_
             
             # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
             # Build search query
             search_term = parsed_args.search_term.lower()
-            query = session.query(Vulnerability).filter(
-                Vulnerability.service_id == workspace.id,
+            query = self._vulns_in_workspace_query(session, workspace).filter(
                 or_(
-                    Vulnerability.name.contains(search_term),
-                    Vulnerability.cve.contains(search_term),
-                    Vulnerability.description.contains(search_term)
+                    Vulnerability.name.ilike(f"%{search_term}%"),
+                    Vulnerability.cve.ilike(f"%{search_term}%"),
+                    Vulnerability.description.ilike(f"%{search_term}%"),
                 )
             )
             
@@ -472,9 +509,13 @@ Examples:
         try:
             from core.models.models import Vulnerability
             
-            vuln = session.query(Vulnerability).filter(Vulnerability.id == vuln_id).first()
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
+                return False
+
+            vuln = self._get_vulnerability_in_workspace(session, workspace, vuln_id)
             if not vuln:
-                print_error(f"Vulnerability with ID {vuln_id} not found")
+                print_error(f"Vulnerability with ID {vuln_id} not found in this workspace")
                 return False
             
             print_info(f"Updating vulnerability '{vuln.name}' (ID: {vuln_id})")
@@ -527,9 +568,8 @@ Examples:
             from core.models.models import Host, Workspace
             
             # Check if host exists
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
             host = session.query(Host).filter(
@@ -609,13 +649,11 @@ Examples:
             from core.models.models import Vulnerability, Workspace
             
             # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
-                print_error("No workspace found")
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
             
-            # Query all vulnerabilities
-            vulnerabilities = session.query(Vulnerability).filter(Vulnerability.service_id == workspace.id).all()
+            vulnerabilities = self._vulns_in_workspace_query(session, workspace).all()
             
             # Prepare export data
             vulns_data = []
@@ -645,13 +683,12 @@ Examples:
     def _add_vulnerability_from_data(self, session, vuln_data):
         """Add vulnerability from imported data"""
         try:
-            from core.models.models import Vulnerability, Workspace
-            
-            # Get current workspace
-            workspace = session.query(Workspace).filter(Workspace.name == "default").first()
-            if not workspace:
+            from core.models.models import Vulnerability
+
+            workspace = self._resolve_workspace(session)
+            if workspace is None:
                 return False
-            
+
             # Check if vulnerability already exists
             existing_vuln = session.query(Vulnerability).filter(
                 Vulnerability.service_id == workspace.id,

@@ -137,7 +137,8 @@ class CLI:
             'path': 'ansigreen',
             'module': 'ansicyan underline',
             'sessions': 'ansigreen bold',
-            'workspace': 'ansiyellow bold'
+            'workspace': 'ansiyellow bold',
+            'pro': 'ansiblue bold',
         })
         
     def update_completer(self, *, modules: bool = False):
@@ -186,6 +187,18 @@ class CLI:
         workspace = self.framework.get_current_workspace()
         
         # Determine which workspace to display
+        pro_tag = None
+        if (
+            not self.framework.current_collab
+            and getattr(self.framework, "pro_link_active", False)
+        ):
+            try:
+                from core.cloud_workspace.config import pro_prompt_tag
+
+                pro_tag = pro_prompt_tag(str(workspace))
+            except Exception:
+                pro_tag = None
+
         if self.framework.current_collab:
             # In collaboration mode, show collaboration workspace with client count
             collab_client_count = 0
@@ -193,6 +206,8 @@ class CLI:
                 collab_client_count = len(self.framework.collab_client.get_connected_clients())
             safe_collab = html_escape(str(self.framework.current_collab))
             workspace_display = f"[<workspace>collab:{safe_collab}:{collab_client_count}</workspace>]"
+        elif pro_tag:
+            workspace_display = f"[<pro>{html_escape(pro_tag)}</pro>]"
         else:
             # In local mode, show the local workspace
             workspace_display = f"[<workspace>{html_escape(str(workspace))}</workspace>]"
@@ -303,9 +318,10 @@ class CLI:
         args = parts[1:]
         
         try:
+            setattr(self.framework, "_command_user_error_shown", False)
             # Try to execute with the new command system
             success = self.command_registry.execute_command(command_name, args, framework=self.framework)
-            if not success:
+            if not success and not getattr(self.framework, "_command_user_error_shown", False):
                 print_error(f"Command '{command_name}' failed")
         except KeyboardInterrupt:
             # Ensure Ctrl+C during a command returns to the prompt instead of exiting

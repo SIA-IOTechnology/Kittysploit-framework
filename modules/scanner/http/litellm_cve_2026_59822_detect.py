@@ -52,6 +52,9 @@ class Module(Scanner, Http_client):
                     {"capability": "auth_bypass", "from_detail": "MCP OAuth fallback"},
                 ],
                 "suggested_followups": [
+                    "listeners/multi/mcp_http",
+                    "post/mcp/gather/tool_inventory",
+                    "post/mcp/gather/stdio_secret_leak",
                     "exploits/multi/http/litellm_cve_2026_59822_rce",
                     "scanner/http/litellm_cve_2026_42208_detect",
                     "auxiliary/admin/http/litellm_cve_2026_42208_sqli",

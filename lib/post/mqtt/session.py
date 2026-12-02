@@ -13,18 +13,21 @@ class MqttSessionMixin:
     """Resolve paho MQTT client + broker metadata from an MQTT session."""
 
     def _mqtt_opt(self, name: str, default=None):
+        """Read a module option by attribute name."""
         attr = getattr(self, name, default)
         if hasattr(attr, "value"):
             attr = attr.value
         return attr if attr is not None else default
 
     def _mqtt_sid(self) -> str:
+        """Active post module session id."""
         sid = getattr(self, "session_id", "")
         if hasattr(sid, "value"):
             sid = sid.value
         return str(sid or "").strip()
 
     def _mqtt_session(self):
+        """Resolve :class:`Session` object from framework."""
         sid = self._mqtt_sid()
         fw = getattr(self, "framework", None)
         if not sid or not fw or not hasattr(fw, "session_manager"):
@@ -32,6 +35,7 @@ class MqttSessionMixin:
         return fw.session_manager.get_session(sid)
 
     def get_mqtt_connection_info(self) -> Dict[str, Any]:
+        """Broker host, port, topic, and credentials from session data or options."""
         session = self._mqtt_session()
         if session and isinstance(getattr(session, "data", None), dict):
             data = session.data

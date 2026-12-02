@@ -16,6 +16,9 @@ variables:
   storage_account:
     description: Azure storage account name for queue/table/file probe (optional)
     default: ""
+  k8s_port: "6443"
+  kube_token: ""
+  kubernetes_session_id: ""
 start_step: metadata_paths
 steps:
   metadata_paths:
@@ -70,8 +73,32 @@ steps:
       target: "${target}"
       port: "${port}"
       ssl: "${ssl}"
+    on_success: k8s_bind
+    on_failure: k8s_bind
+  k8s_bind:
+    module: auxiliary/admin/kubernetes/spawn_k8s_session_launcher
+    description: BIND Kubernetes API when kube_token is available
+    options:
+      target: "${target}"
+      token: "${kube_token}"
+      port: "${k8s_port}"
+      insecure: "true"
+    output_mapping:
+      kubernetes_session_id: kubernetes_session_id
+    on_success: k8s_token_privesc
+    on_failure: aws_public_endpoints
+  k8s_token_privesc:
+    module: post/kubernetes/analyze/token_privesc
+    description: SA + secrets + RBAC privesc for bound token
+    input_mapping:
+      kubernetes_session_id: session_id
+    options:
+      session_id: "${kubernetes_session_id}"
+      list_service_accounts: "true"
+      export_json: loot/k8s_token_privesc.json
     on_success: aws_public_endpoints
     on_failure: aws_public_endpoints
+  # After obtaining a pod/shell session: run workflow linux-container-devsecops with session_id
   aws_public_endpoints:
     module: scanner/cloud/aws_public_endpoint_detect
     description: AWS Lambda Function URLs and API Gateway exposure

@@ -31,7 +31,7 @@ class TailnetCommand(BaseCommand):
 
     @property
     def description(self) -> str:
-        return "Tailnet peer inventory, KittyNet missions, scope import, visual board"
+        return "Tailscale peer inventory, mission scope, target import, and HTML board"
 
     @property
     def usage(self) -> str:
@@ -45,24 +45,27 @@ class TailnetCommand(BaseCommand):
         return f"""
 {self.description}
 
-Extension KittySploit (gratuite avec compte) — inventaire tailnet + missions.
-Le SaaS KittyNet (payant) gère missions, scope et audit ; cette commande s'y branche.
-
 Usage: {self.usage}
 
+Inspect Tailscale peers, filter by mission scope, push targets into the framework,
+and render a local HTML board. Live data needs the Tailscale CLI; use --demo otherwise.
+Optional KittyNet SaaS sync: tailnet kittynet configure --api-key <token>
+
 Subcommands:
-    status              Résumé self + mission + LHOST suggéré (défaut)
-    peers               Tableau des pairs (--online, --tag, --scope, --no-self)
-    import              Exporter vers assets agent et/ou RHOSTS du module actif
-    board               Génère le tableau de bord HTML (visuel)
+    status              Self peer, counts, suggested LHOST, active mission (default)
+    peers               Peer table (--online, --tag, --scope, --no-self)
+    import              Push peers to agent assets and/or the active module RHOSTS
+    board               Write HTML/JSON under ~/.kittysploit/tailnet/reports
     mission list|create|use
-    kittynet configure  Clé API SaaS (optionnel)
-    doctor              Raccourci vers doctor --only tailnet
+                        Local mission overlay (scope tags, TTL)
+    kittynet configure|status
+                        Optional remote KittyNet API key and connectivity
+    doctor              Same as: doctor --only tailnet
 
 Options:
-    --json              Sortie JSON
-    --demo              Données lab illustratives (sans Tailscale)
-    --open              Ouvrir le HTML après génération (board)
+    --json              Machine-readable output
+    --demo              Sample inventory when Tailscale is unavailable
+    --open              Open the board HTML in a browser (board)
 
 Examples:
     tailnet

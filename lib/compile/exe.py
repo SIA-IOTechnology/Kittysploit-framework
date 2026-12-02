@@ -1,3 +1,8 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""Operator-side PE/ELF/shellcode generation via the framework Zig toolchain."""
+
 from core.framework.base_module import BaseModule
 from core.framework.option import OptString, OptPort, OptInteger, OptChoice, OptBool
 from core.output_handler import print_success, print_status, print_error, print_info, print_warning

@@ -42,6 +42,8 @@ def _node_kind(node: Mapping[str, Any]) -> str:
             return "ad_gpo"
         if "ou" in joined:
             return "ad_ou"
+        if "container" in joined:
+            return "ad_container"
     # SharpHound CE typed files often use "type" / meta.type
     kind = str(node.get("kind") or node.get("type") or "").lower()
     meta = node.get("meta") if isinstance(node.get("meta"), dict) else {}
@@ -57,6 +59,9 @@ def _node_kind(node: Mapping[str, Any]) -> str:
         "domains": "ad_domain",
         "gpo": "ad_gpo",
         "ou": "ad_ou",
+        "ous": "ad_ou",
+        "container": "ad_container",
+        "containers": "ad_container",
     }
     if kind in mapping:
         return mapping[kind]
@@ -229,6 +234,7 @@ def _ingest_sharphound_ce(
             ("Sessions", "HasSession"),
             ("AllowedToDelegate", "AllowedToDelegate"),
             ("AllowedToAct", "AllowedToAct"),
+            ("HasSIDHistory", "HasSIDHistory"),
             ("ForceChangePassword", "ForceChangePassword"),
             ("AddMember", "AddMember"),
             ("GenericAll", "GenericAll"),
@@ -255,6 +261,32 @@ def _ingest_sharphound_ce(
                 else:
                     edges.append({"StartNode": oid, "EndNode": tgt_oid, "Type": rel_name})
 
+        # Directory containment is informational. Keep the edge parent -> child so
+        # it cannot create a false user -> OU/domain attack path.
+        contained_by = row.get("ContainedBy") or props.get("ContainedBy")
+        container_oid = _oid_from(contained_by)
+        if container_oid:
+            edges.append({"StartNode": container_oid, "EndNode": oid, "Type": "Contains"})
+
+        # Domain trust objects are embedded in domains.json.
+        trusts = row.get("Trusts") or props.get("Trusts") or []
+        if isinstance(trusts, list):
+            for trust in trusts:
+                if not isinstance(trust, dict):
+                    continue
+                target = str(trust.get("TargetDomainSid") or trust.get("TargetDomainName") or "")
+                if not target:
+                    continue
+                target_name = str(trust.get("TargetDomainName") or target)
+                nodes.append({
+                    "ObjectId": target,
+                    "type": "domain",
+                    "Properties": {"name": target_name},
+                })
+                direction = int(trust.get("TrustDirection") or 0)
+                rel = "TrustedBy" if direction == 1 else "Trusts"
+                edges.append({"StartNode": oid, "EndNode": target, "Type": rel})
+
         # SharpHound CE ACE array: principal with right → this object
         aces = row.get("Aces") or props.get("Aces") or []
         if isinstance(aces, list):
@@ -278,18 +310,33 @@ def _ingest_sharphound_ce(
 
 
 def _load_bloodhound_zip(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    import tempfile
     import zipfile
 
     nodes: List[Dict[str, Any]] = []
     edges: List[Dict[str, Any]] = []
     try:
         with zipfile.ZipFile(path, "r") as zf:
-            with tempfile.TemporaryDirectory(prefix="ks_bh_") as tmp:
-                zf.extractall(tmp)
-                n2, e2 = load_bloodhound_export(tmp)
-                nodes.extend(n2)
-                edges.extend(e2)
+            infos = [info for info in zf.infolist() if not info.is_dir() and info.filename.lower().endswith(".json")]
+            if len(infos) > 256 or sum(info.file_size for info in infos) > 64 * 1024 * 1024:
+                return [], []
+            for info in infos:
+                try:
+                    payload = json.loads(zf.read(info).decode("utf-8", errors="replace"))
+                except Exception:
+                    continue
+                if isinstance(payload, dict) and "data" in payload:
+                    _ingest_sharphound_ce(payload, nodes, edges)
+                elif isinstance(payload, dict) and ("nodes" in payload or "edges" in payload):
+                    nodes.extend(row for row in (payload.get("nodes") or []) if isinstance(row, dict))
+                    edges.extend(row for row in (payload.get("edges") or []) if isinstance(row, dict))
+                elif isinstance(payload, list):
+                    for row in payload:
+                        if not isinstance(row, dict):
+                            continue
+                        if "StartNode" in row or "EndNode" in row or "source" in row:
+                            edges.append(row)
+                        else:
+                            nodes.append(row)
     except Exception:
         return [], []
     return nodes, edges
@@ -355,6 +402,9 @@ def bloodhound_to_attack_graph(
         oid = str(node.get("ObjectId") or node.get("id") or node.get("objectid") or "")
         label = _node_label(node)
         kind = _node_kind(node)
+        props = node.get("Properties") or node.get("properties") or {}
+        if not isinstance(props, Mapping):
+            props = {}
         node_id = nid(kind, oid or label)
         id_map[oid] = node_id
         graph_nodes[node_id] = {
@@ -362,7 +412,19 @@ def bloodhound_to_attack_graph(
             "kind": kind,
             "label": label,
             "confidence": 0.82,
-            "metadata": {"source": "bloodhound", "object_id": oid},
+            "high_value": bool(props.get("highvalue")),
+            "metadata": {
+                "source": "bloodhound",
+                "object_id": oid,
+                "domain": props.get("domain"),
+                "distinguished_name": props.get("distinguishedname"),
+                "enabled": props.get("enabled"),
+                "admin_count": props.get("admincount"),
+                "has_spn": props.get("hasspn"),
+                "unconstrained_delegation": props.get("unconstraineddelegation"),
+                "trusted_to_auth": props.get("trustedtoauth"),
+                "operating_system": props.get("operatingsystem"),
+            },
         }
         if domain:
             graph_edges.append({
@@ -374,6 +436,7 @@ def bloodhound_to_attack_graph(
                 "risk": "read",
             })
 
+    seen_edges: Set[Tuple[str, str, str]] = set()
     for edge in edges or []:
         if not isinstance(edge, Mapping):
             continue
@@ -383,9 +446,29 @@ def bloodhound_to_attack_graph(
         tgt_oid = str(
             edge.get("EndNode") or edge.get("target") or edge.get("Target") or ""
         )
+        if not src_oid or not tgt_oid:
+            continue
         src = id_map.get(src_oid) or nid("bh", src_oid)
         tgt = id_map.get(tgt_oid) or nid("bh", tgt_oid)
+        for endpoint_oid, endpoint_id in ((src_oid, src), (tgt_oid, tgt)):
+            if endpoint_id not in graph_nodes:
+                graph_nodes[endpoint_id] = {
+                    "node_id": endpoint_id,
+                    "kind": "ad_object",
+                    "label": endpoint_oid[:96],
+                    "confidence": 0.55,
+                    "high_value": False,
+                    "metadata": {
+                        "source": "bloodhound-edge",
+                        "object_id": endpoint_oid,
+                        "placeholder": True,
+                    },
+                }
         rel = str(edge.get("Type") or edge.get("type") or edge.get("label") or "linked")[:64]
+        edge_key = (src, tgt, rel)
+        if edge_key in seen_edges:
+            continue
+        seen_edges.add(edge_key)
         graph_edges.append({
             "source": src,
             "target": tgt,

@@ -457,3 +457,81 @@ class Splunk(BaseModule):
             timeout=max(int(getattr(self, "timeout", None) or 10), 20),
         )
         return bool(res and res.status_code in (200, 204))
+
+    def splunk_enterprise_unauth_fingerprint(self, body: str) -> bool:
+        """True when the page looks like unauthenticated Splunk Enterprise web UI."""
+        text = str(body or "")
+        return (
+            "Splunk relies on JavaScript to function properly." in text
+            and '"product_type":"enterprise"' in text
+            and "splunkweb_uid" in text
+        )
+
+    def splunk_postgres_recovery_path(
+        self, locale: str, action: str, base_path: Any = None
+    ) -> str:
+        root = self.splunk_normalize_base_path(
+            base_path if base_path is not None else self._splunk_base()
+        )
+        loc = str(locale or "en-US").strip() or "en-US"
+        act = str(action or "").strip().lstrip("/")
+        return self.splunk_join_path(
+            root, loc, "splunkd", "__raw", "v1", "postgres", "recovery", act
+        )
+
+    def splunk_postgres_recovery_backup(
+        self,
+        locale: str,
+        database_conn: str,
+        backup_file: str,
+        timeout: int = 60,
+    ) -> bool:
+        import base64
+
+        path = self.splunk_postgres_recovery_path(locale, "backup")
+        payload = json.dumps(
+            {"database": database_conn, "backupFile": backup_file},
+            separators=(",", ":"),
+        )
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": "Basic " + base64.b64encode(b":").decode("ascii"),
+        }
+        res = self.http_request(
+            method="POST",
+            path=path,
+            data=payload,
+            headers=headers,
+            allow_redirects=False,
+            timeout=timeout,
+        )
+        return bool(res and res.status_code == 200)
+
+    def splunk_postgres_recovery_restore(
+        self,
+        locale: str,
+        database_spec: str,
+        backup_file: str,
+        timeout: int = 120,
+    ) -> bool:
+        import base64
+
+        path = self.splunk_postgres_recovery_path(locale, "restore")
+        payload = json.dumps(
+            {"database": database_spec, "backupFile": backup_file},
+            separators=(",", ":"),
+        )
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": "Basic "
+            + base64.b64encode(b"postgres_admin:").decode("ascii"),
+        }
+        res = self.http_request(
+            method="POST",
+            path=path,
+            data=payload,
+            headers=headers,
+            allow_redirects=False,
+            timeout=timeout,
+        )
+        return bool(res and res.status_code == 200)

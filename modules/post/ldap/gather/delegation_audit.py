@@ -25,8 +25,9 @@ class Module(Post, LdapPostClient):
 				"consumes_capabilities": ["ldap_access", "kerberoast_targets"],
 				"produces_capabilities": ["admin_access"],
 				"suggested_followups": [
+					"post/ldap/manage/rbcd_grant",
+					"post/smb/manage/ntlm_coerce",
 					"auxiliary/scanner/smb/session_acquire",
-					"scanner/ldap/unconstrained_delegation",
 				],
 			},
 		},

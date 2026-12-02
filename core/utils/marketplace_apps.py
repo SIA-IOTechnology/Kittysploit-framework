@@ -18,6 +18,7 @@ OFFICIAL_APP_PACKAGES: Dict[str, str] = {
     "kittyops": "kittyops",
     "kittyrf": "kittyrf",
     "kittytiny-ide": "kittytiny_ide",
+    "kittyreverse": "kittyreverse",
 }
 
 

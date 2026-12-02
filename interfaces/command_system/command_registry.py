@@ -14,7 +14,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from typing import Dict, List, Type, Any
 from interfaces.command_system.base_command import BaseCommand
-from core.utils.exceptions import KittyException
+from core.utils.exceptions import KittyException, UserFacingCommandError
 from core.history_manager import HistoryManager
 
 
@@ -77,6 +77,7 @@ class CommandRegistry:
             'back',
             'interpreter',
             'workspace',
+            'pro',
             'sync',
             'debug',
             'collab_server',
@@ -103,6 +104,7 @@ class CommandRegistry:
             'deploy_agent',
             'host',
             'vuln',
+            'note',
             'jobs',
             'listen',
             'msf',
@@ -131,6 +133,7 @@ class CommandRegistry:
             'scanner',
             'tor',
             'tailnet',
+            'telegram',
             'route',
             'redirector',
             'c2log',
@@ -427,6 +430,23 @@ class CommandRegistry:
                 )
             
             return result
+        except UserFacingCommandError as e:
+            self.output_handler.print_error(str(e))
+            framework = kwargs.get("framework")
+            if framework is not None:
+                setattr(framework, "_command_user_error_shown", True)
+
+            if command_name != "history":
+                self._record_command_history(command_name, args, False)
+
+            framework = kwargs.get("framework")
+            if framework and hasattr(framework, "debug_manager") and framework.debug_manager.is_active:
+                framework.debug_manager.add_action(
+                    "command_execute_error",
+                    f"Command error: {command_name}",
+                    {"command": command_name, "args": args, "error": str(e)},
+                )
+            return False
         except KittyException as e:
             self.output_handler.print_error(str(e))
             

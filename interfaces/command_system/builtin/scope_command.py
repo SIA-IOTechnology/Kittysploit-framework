@@ -25,10 +25,10 @@ class ScopeCommand(BaseCommand):
 
     @property
     def usage(self) -> str:
-        return "scope <enable|disable|status|allow|rate|confirm|check|audit> [options]"
+        return "scope <enable|disable|open|status|allow|rate|confirm|check|audit> [options]"
 
     def get_subcommands(self) -> List[str]:
-        return ["enable", "disable", "status", "allow", "rate", "confirm", "check", "audit"]
+        return ["enable", "disable", "open", "status", "allow", "rate", "confirm", "check", "audit"]
 
     def __init__(self, framework=None, session=None, output_handler=None):
         super().__init__(framework, session, output_handler)
@@ -44,6 +44,8 @@ class ScopeCommand(BaseCommand):
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
 Examples:
+  scope disable                    # default posture: no allowlist, all targets OK
+  scope open                       # lab: scope ON but allow-all (0.0.0.0/0 + *)
   scope enable
   scope allow ip 10.0.0.0/24
   scope allow domain *.client.example
@@ -57,6 +59,10 @@ Examples:
 
         sub.add_parser("enable", help="Enable scope enforcement")
         sub.add_parser("disable", help="Disable scope enforcement")
+        sub.add_parser(
+            "open",
+            help="Open lab scope (enable + 0.0.0.0/0 + domain * — scan any target, still audited)",
+        )
         sub.add_parser("status", help="Show scope configuration")
 
         allow = sub.add_parser("allow", help="Manage allowlist entries")
@@ -111,6 +117,12 @@ Examples:
         if action == "disable":
             manager.disable()
             print_success("Scope enforcement disabled")
+            return True
+        if action == "open":
+            manager.open_engagement_scope(enable=True)
+            print_success("Engagement scope opened (allow-all IPs and domains)")
+            print_info("Allowlist: 0.0.0.0/0, domain * — rate limits and audit still apply")
+            print_info("To turn off enforcement entirely: scope disable")
             return True
         if action == "status":
             return self._show_status(manager)

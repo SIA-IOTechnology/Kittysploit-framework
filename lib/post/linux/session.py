@@ -22,9 +22,11 @@ class LinuxSessionMixin:
     """Mixin for Post modules — expects cmd_execute/cmd_exec, session_id, framework."""
 
     def _linux_sid(self) -> str:
+        """Return trimmed ``session_id`` option value."""
         return str(getattr(self, "session_id", "") or "").strip()
 
     def _linux_session_type(self) -> str:
+        """Return lowercase ``session_type`` for the active session."""
         sid = self._linux_sid()
         if not sid or not getattr(self, "framework", None):
             return ""
@@ -37,9 +39,20 @@ class LinuxSessionMixin:
         return (getattr(session, "session_type", "") or "").lower()
 
     def _linux_meterpreter(self) -> bool:
+        """Whether the current session is a Meterpreter channel."""
         return self._linux_session_type() == SessionType.METERPRETER.value.lower()
 
     def linux_execute(self, command: str, *, timeout: int = 0, pty: bool = False) -> str:
+        """Run a shell command and return stripped stdout.
+
+        Args:
+            command: Shell command line.
+            timeout: Optional seconds for ``cmd_execute``.
+            pty: Request a PTY when the session supports it.
+
+        Returns:
+            Command output text, or ``""`` on failure.
+        """
         if not command:
             return ""
         if self._linux_meterpreter() and not command.lstrip().lower().startswith("shell "):
@@ -65,9 +78,11 @@ class LinuxSessionMixin:
 
     @staticmethod
     def linux_shell_quote(value: str) -> str:
+        """POSIX-shell quote a string for remote command composition."""
         return shlex.quote(str(value))
 
     def linux_require_linux(self) -> bool:
+        """Verify the session is alive and reports a Linux ``uname``."""
         if not self._linux_sid():
             print_error("Session ID is required.")
             return False
@@ -81,16 +96,19 @@ class LinuxSessionMixin:
         return True
 
     def linux_is_root(self) -> bool:
+        """Return whether ``id -u`` is root (UID 0)."""
         out = self.linux_execute("id -u 2>/dev/null")
         return is_root_uid_output(out)
 
     def linux_command_exists(self, cmd: str) -> bool:
+        """Check remote PATH for ``cmd`` (uses :meth:`File.command_exists` when mixed in)."""
         if hasattr(self, "command_exists"):
             return bool(self.command_exists(cmd))
         out = self.linux_execute(f"command -v {shlex.quote(cmd)} >/dev/null 2>&1 && echo OK")
         return "OK" in out
 
     def linux_remote_file_size(self, path: str) -> int:
+        """Return byte size of a remote file via ``stat`` or ``wc -c``."""
         q = self.linux_shell_quote(path)
         out = self.linux_execute(f"stat -c%s {q} 2>/dev/null || wc -c < {q} 2>/dev/null")
         if not out:
@@ -103,11 +121,13 @@ class LinuxSessionMixin:
             return int(digits) if digits else 0
 
     def linux_file_exists(self, path: str) -> bool:
+        """Test whether a regular file exists at ``path`` on the target."""
         q = self.linux_shell_quote(path)
         out = self.linux_execute(f"test -f {q} && echo OK || echo MISSING")
         return "OK" in out
 
     def linux_read_remote_chunk_b64(self, path: str, offset: int, length: int) -> bytes:
+        """Read ``length`` bytes at ``offset`` from a remote file, base64 over the wire."""
         q = self.linux_shell_quote(path)
         cmd = (
             f"dd if={q} bs=1 skip={int(offset)} count={int(length)} 2>/dev/null "
@@ -126,6 +146,16 @@ class LinuxSessionMixin:
         *,
         chunk_kb: int = 512,
     ) -> bool:
+        """Download a remote file to the operator filesystem in chunks.
+
+        Args:
+            remote_path: Path on the target.
+            local_path: Destination path locally.
+            chunk_kb: Read chunk size in kilobytes.
+
+        Returns:
+            ``True`` when all chunks are written successfully.
+        """
         size = self.linux_remote_file_size(remote_path)
         if size <= 0:
             print_error(f"Remote file is missing or empty: {remote_path}")
@@ -161,6 +191,7 @@ class LinuxSessionMixin:
         *,
         chunk_size: int = 4096,
     ) -> None:
+        """Append base64 text to a remote file using chunked ``printf``."""
         q = self.linux_shell_quote(remote_path)
         self.linux_execute(f": > {q}")
         for i in range(0, len(b64_payload), chunk_size):
@@ -177,6 +208,18 @@ class LinuxSessionMixin:
         chunk_size: int = 4096,
         pty: bool = False,
     ) -> bool:
+        """Stage raw bytes on the target (base64 or hex fallback) with size check.
+
+        Args:
+            data: Payload bytes.
+            remote_path: Destination path.
+            executable: ``chmod +x`` after upload when ``True``.
+            chunk_size: Base64 write chunk size.
+            pty: Pass PTY flag through to shell commands.
+
+        Returns:
+            ``True`` when remote size matches ``len(data)``.
+        """
         if not data:
             print_error("Empty payload — nothing to upload.")
             return False
@@ -223,6 +266,16 @@ class LinuxSessionMixin:
         *,
         chunk_size: int = 4096,
     ) -> bool:
+        """Upload a local file via remote base64 decode.
+
+        Args:
+            local_path: Operator-side file.
+            remote_path: Target path.
+            chunk_size: Staging chunk for the ``.b64`` sidecar file.
+
+        Returns:
+            ``True`` when verified byte count matches.
+        """
         if not os.path.isfile(local_path):
             print_error(f"Local file not found: {local_path}")
             return False
@@ -245,12 +298,14 @@ class LinuxSessionMixin:
         return self.linux_remote_file_size(remote_path) == len(data)
 
     def linux_delete_remote(self, paths) -> None:
+        """Remove one or more remote paths with ``rm -f``."""
         for path in paths:
             if path:
                 self.linux_execute(f"rm -f {self.linux_shell_quote(path)}")
 
     @staticmethod
     def linux_int_opt(val, default: int, minimum: Optional[int] = None) -> int:
+        """Coerce module option values to ``int`` with optional floor."""
         try:
             n = int(val)
         except Exception:

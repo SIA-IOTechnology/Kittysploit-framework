@@ -1,1 +1,1 @@
-# MQTT post session helpers
+"""MQTT broker session helpers for post modules (:mod:`lib.post.mqtt.session`)."""

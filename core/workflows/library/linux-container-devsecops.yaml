@@ -1,0 +1,46 @@
+id: linux-container-devsecops
+version: "1"
+name: Linux / Container DevSecOps Review
+description: >
+  Post-exploitation config review on a Linux shell — detect Docker/K8s context,
+  container escape surface, then read-only hardening audit (Lynis-style).
+  Requires an active shell session (e.g. after kubectl exec or pod compromise).
+tags: [linux, docker, kubernetes, devsecops, hardening, container]
+policy:
+  approval_recommended: true
+continue_on_failure: true
+variables:
+  session_id:
+    description: Active shell/ssh session on the host or pod
+    required: true
+start_step: detect_container
+steps:
+  detect_container:
+    module: post/shell/linux/gather/detect_docker
+    description: Docker / Kubernetes / LXC context
+    options:
+      session_id: "${session_id}"
+    on_success: container_escape
+    on_failure: container_escape
+  container_escape:
+    module: post/shell/linux/gather/container_escape_check
+    description: Escape primitives (socket, caps, cgroups, mounts)
+    options:
+      session_id: "${session_id}"
+    on_success: hardening_audit
+    on_failure: hardening_audit
+  hardening_audit:
+    module: post/shell/linux/gather/hardening_audit
+    description: Read-only Lynis-style hardening checklist
+    options:
+      session_id: "${session_id}"
+      export_json: loot/linux_hardening_audit.json
+    on_success: enum_protections
+    on_failure: enum_protections
+  enum_protections:
+    module: post/shell/linux/gather/enum_protections
+    description: EDR / AppArmor / SELinux tooling
+    options:
+      session_id: "${session_id}"
+    on_success: null
+    on_failure: null

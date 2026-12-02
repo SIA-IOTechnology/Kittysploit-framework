@@ -123,6 +123,15 @@ class LdapPostClient(BaseModule):
         self.get_ldap_connection()
         return self._domain or ""
 
+    def ldap_bind_username(self) -> str:
+        session_id_value = self._session_id_value()
+        if not session_id_value or not self.framework:
+            return ""
+        session = self.framework.session_manager.get_session(session_id_value)
+        if session and session.data:
+            return str(session.data.get("username") or "")
+        return ""
+
     def search(
         self,
         filter_str: str,

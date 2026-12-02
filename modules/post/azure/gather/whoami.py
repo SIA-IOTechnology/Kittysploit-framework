@@ -26,7 +26,11 @@ class Module(Post, AzurePostMixin):
 					{"capability": "cloud_identity", "from_detail": "subscription_id"},
 					"cloud_credentials",
 				],
-				"suggested_followups": ["post/azure/gather/enum_resources"],
+				"suggested_followups": [
+					"post/azure/gather/enum_resources",
+					"post/azure/gather/role_assignments",
+					"post/azure/analyze/rbac_privesc_paths",
+				],
 			},
 		},
 	}

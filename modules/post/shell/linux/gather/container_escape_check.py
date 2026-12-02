@@ -34,10 +34,14 @@ class Module(Post, System, LinuxSessionMixin):
          'endpoint_pattern_any': [],
          'param_any': [],
          'api_surface_ready': False},
-        'chain':         {'produces_capabilities': [],
-         'consumes_capabilities': [],
+        'chain':         {'produces_capabilities': [{'capability': 'container_surface', 'from_detail': ''}],
+         'consumes_capabilities': ['shell'],
          'option_bindings': {},
-         'suggested_followups': []},
+         'suggested_followups': [
+             'post/shell/linux/gather/hardening_audit',
+             'post/shell/linux/gather/enum_protections',
+             'post/shell/linux/gather/sudo_policy_audit',
+         ]},
     },
     }
 

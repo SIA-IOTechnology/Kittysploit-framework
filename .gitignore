@@ -30,6 +30,9 @@ build/
 /database/
 *.db
 *.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 config.toml
 /reports/
 
@@ -105,3 +108,5 @@ docs/academy/*
 data/loot/*
 demo/*
 dev/*
+data/kittycosmic/*
+kittyengage-server/*

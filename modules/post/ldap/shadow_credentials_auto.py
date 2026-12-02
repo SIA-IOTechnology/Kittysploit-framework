@@ -44,9 +44,12 @@ class Module(Post):
          'param_any': [],
          'api_surface_ready': False},
         'chain':         {'produces_capabilities': [{'capability': 'db_access', 'from_detail': ''}],
-         'consumes_capabilities': ['shell'],
+         'consumes_capabilities': ['shell', 'adcs_enrollment_url'],
          'option_bindings': {},
-         'suggested_followups': []},
+         'suggested_followups': [
+             'post/ldap/manage/dcsync_hashes',
+             'post/shell/windows/manage/token_impersonation',
+         ]},
     },
     }
 

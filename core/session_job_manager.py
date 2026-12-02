@@ -167,6 +167,7 @@ class SessionJobManager:
             "classic": "classic",
             "polling": "polling",
             "reverse_http_polling": "polling",
+            "browser": "javascript",
         }
         return mapping.get(st, "meterpreter" if "meterpreter" in st else "classic")
 

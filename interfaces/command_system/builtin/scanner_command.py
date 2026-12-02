@@ -48,7 +48,7 @@ from core.framework.module_executor import ModuleExecutionRequest, ModuleExecuto
 
 _CVE_RE = re.compile(r"CVE-(\d{4})-(\d{3,7})", re.IGNORECASE)
 # Follow-up modules shown in the findings table (not the scanner detect itself).
-_FOLLOWUP_PREFIXES = ("exploit/", "exploits/", "auxiliary/")
+_FOLLOWUP_PREFIXES = ("exploit/", "exploits/", "auxiliary/", "post/")
 
 
 class ScannerCommand(BaseCommand):
@@ -74,7 +74,38 @@ class ScannerCommand(BaseCommand):
             return color_green(sev)
 
         return sev
-    
+
+    def _terminal_session_id(self) -> Optional[str]:
+        framework = getattr(self, "framework", None)
+        handler = getattr(framework, "output_handler", None) if framework else None
+        if handler and hasattr(handler, "get_current_session_id"):
+            sid = handler.get_current_session_id()
+            return str(sid) if sid else None
+        return None
+
+    def _report_progress(
+        self,
+        label: str,
+        current: int,
+        total: int,
+        extra: str = "",
+        *,
+        phase: str = "running",
+        console: bool = True,
+    ) -> None:
+        from core.scanner_progress import publish_scanner_progress
+
+        publish_scanner_progress(
+            session_id=self._terminal_session_id(),
+            label=label,
+            current=current,
+            total=total,
+            extra=extra,
+            phase=phase,
+        )
+        if console and phase == "running":
+            print_progress(current, total, label=label, extra=extra)
+
     @property
     def name(self) -> str:
         return "scanner"
@@ -338,6 +369,16 @@ Examples:
                 pass
 
             timing: Dict[str, float] = {}
+            module_total = max(len(modules), 1)
+            target_label = str(target_info.get("hostname") or options.get("url") or "")
+            self._report_progress(
+                "Scan",
+                0,
+                module_total,
+                extra=target_label,
+                phase="started",
+                console=False,
+            )
             scan_t0 = time.perf_counter()
             gate_info: Dict[str, Any] = {}
             prefetch_workers = options.get("prefetch_threads")
@@ -545,10 +586,24 @@ Examples:
                 except ImportError:
                     pass
             
+            vuln_count = sum(1 for r in results if r.get("vulnerable"))
+            self._report_progress(
+                "Scan",
+                module_total,
+                module_total,
+                extra=f"{vuln_count} finding(s)",
+                phase="complete",
+                console=False,
+            )
             return True
             
         except Exception as e:
             print_error(f"Error executing scanner: {str(e)}")
+            try:
+                err_total = module_total  # type: ignore[name-defined]
+            except NameError:
+                err_total = 1
+            self._report_progress("Scan", 0, err_total, extra=str(e)[:200], phase="error", console=False)
             import traceback
             traceback.print_exc()
             return False
@@ -979,10 +1034,10 @@ Examples:
             discovered = self.framework.module_loader.discover_modules()
 
             def _progress(done, total, rebuilt, reused):
-                print_progress(
+                self._report_progress(
+                    "Indexing",
                     done,
                     total,
-                    label="Indexing",
                     extra=f"parsed={rebuilt} cached={reused}",
                 )
 
@@ -1494,10 +1549,10 @@ Examples:
         )
 
         def _progress(done, total, stats):
-            print_progress(
+            self._report_progress(
+                "Prefetch",
                 done,
                 total,
-                label="Prefetch",
                 extra=(
                     f"fetched={stats.get('prefetched', 0)} "
                     f"cached={stats.get('skipped', 0)} "
@@ -1827,29 +1882,24 @@ Examples:
                     if result.get("vulnerable") and dynamic_info.get('version'):
                         result['version'] = dynamic_info['version']
 
-                    # Associated exploit/auxiliary module (from __info__) — hits only.
-                    if result.get("vulnerable") and module_info.get('module'):
-                        result['exploit_module'] = module_info['module']
+                    # Associated exploit/auxiliary modules (from __info__) — hits only.
+                    if result.get("vulnerable"):
+                        from core.scanner.module_followups import (
+                            followup_paths_from_info,
+                            merge_followup_paths,
+                        )
 
-                    # Chained follow-up modules (e.g. admin_panel_detect -> bruteforce); used by agent.
-                    raw_linked = module_info.get('modules') or []
-                    if result.get("vulnerable") and isinstance(raw_linked, (list, tuple)):
-                        linked = []
-                        seen = set()
-                        for item in raw_linked:
-                            if not isinstance(item, str):
-                                continue
-                            cleaned = item.strip()
-                            if not cleaned or cleaned in seen:
-                                continue
-                            if not cleaned.startswith((
-                                'scanner/', 'auxiliary/scanner/', 'exploit/', 'exploits/',
-                            )):
-                                continue
-                            seen.add(cleaned)
-                            linked.append(cleaned)
+                        catalog_followups = followup_paths_from_info(module_info)
+                        if module_info.get("module"):
+                            result["exploit_module"] = module_info["module"]
+                        legacy = []
+                        raw_linked = module_info.get("modules") or []
+                        if isinstance(raw_linked, (list, tuple)):
+                            legacy = [str(x).strip() for x in raw_linked if str(x or "").strip()]
+                        linked = merge_followup_paths(catalog_followups, legacy, [result.get("exploit_module")])
                         if linked:
-                            result['linked_modules'] = linked
+                            result["linked_modules"] = linked
+                            result["followup_modules"] = linked
 
                     # Other dynamic details (excluding structured report fields)
                     result['details'] = {
@@ -1949,15 +1999,22 @@ Examples:
                     print_info(f"{status_icon} {result['module']}: {result['message']}")
                 else:
                     # Update in-place (~every module); bar overwrites previous line
-                    if current == 1 or current == total or current % 5 == 0:
-                        print_progress(
+                    if current == 1 or current == total or current % 2 == 0 or total <= 12:
+                        self._report_progress(
+                            "Scanning",
                             current,
                             total,
-                            label="Scanning",
                             extra=f"{findings} finding(s)",
                         )
 
         end_progress()
+        self._report_progress(
+            "Scanning",
+            total,
+            total,
+            extra=f"{found} finding(s)",
+            phase="running",
+        )
         print_info(
             f"Module execution finished in {self._format_duration(time.perf_counter() - exec_t0)}"
         )
@@ -2351,6 +2408,10 @@ Examples:
                 if not isinstance(item, dict):
                     continue
                 _add(item.get("exploit_module"))
+                for path in item.get("followup_modules") or item.get("exploit_modules") or []:
+                    _add(path)
+                for path in item.get("suggested_followups") or []:
+                    _add(path)
                 linked = item.get("linked_modules") or []
                 if isinstance(linked, str):
                     linked = [linked]
@@ -2400,6 +2461,16 @@ Examples:
                     [scanner_path] if scanner_path else []
                 )
                 followups = self._collect_followup_modules(rep, list(group.members or []))
+                if not followups and scanner_path:
+                    from core.scanner.module_followups import (
+                        merge_followup_paths,
+                        resolve_followups_for_scanner,
+                    )
+
+                    followups = merge_followup_paths(
+                        followups,
+                        resolve_followups_for_scanner(self.framework, scanner_path),
+                    )
                 if group.cve:
                     for path in self._followups_for_cve(group.cve):
                         if path not in followups:
@@ -2480,6 +2551,16 @@ Examples:
                     continue
                 scanner_path = str(result.get("path") or "").strip()
                 followups = self._collect_followup_modules(result)
+                if not followups and scanner_path:
+                    from core.scanner.module_followups import (
+                        merge_followup_paths,
+                        resolve_followups_for_scanner,
+                    )
+
+                    followups = merge_followup_paths(
+                        followups,
+                        resolve_followups_for_scanner(self.framework, scanner_path),
+                    )
                 followup = followups[0] if followups else ""
                 module_path = followup or scanner_path
                 kind = self._module_kind_for_path(module_path) if module_path else ""

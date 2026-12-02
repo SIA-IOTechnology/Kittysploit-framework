@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 _CI_PATHS = (
     "/.gitlab-ci.yml",
@@ -33,68 +33,90 @@ _SECRET_PATTERNS: Tuple[Tuple[str, str, str], ...] = (
 _CI_MARKERS = ("variables:", "before_script:", "script:", "stage:", "image:")
 
 
-def _looks_like_gitlab_ci(text: str) -> bool:
-    body = text or ""
-    hits = sum(1 for m in _CI_MARKERS if m in body)
-    return hits >= 3
+class GitlabCiProbe:
+    """Scans GitLab CI YAML paths and extracts secret patterns (subclass to extend paths/rules)."""
 
+    ci_paths: Tuple[str, ...] = _CI_PATHS
+    secret_patterns: Tuple[Tuple[str, str, str], ...] = _SECRET_PATTERNS
+    ci_markers: Tuple[str, ...] = _CI_MARKERS
+    ignored_variable_refs: Tuple[str, ...] = (
+        "CI",
+        "CI_JOB_NAME",
+        "CI_COMMIT_SHA",
+        "CI_PROJECT_DIR",
+    )
 
-def extract_ci_secrets(text: str) -> List[Dict[str, str]]:
-    findings: List[Dict[str, str]] = []
-    seen = set()
-    for pattern, category, severity in _SECRET_PATTERNS:
-        for match in re.finditer(pattern, text or ""):
-            if category == "variable_ref":
-                name = match.group(1)
-                if name in ("CI", "CI_JOB_NAME", "CI_COMMIT_SHA", "CI_PROJECT_DIR"):
+    def looks_like_gitlab_ci(self, text: str) -> bool:
+        body = text or ""
+        hits = sum(1 for m in self.ci_markers if m in body)
+        return hits >= 3
+
+    def extract_ci_secrets(self, text: str) -> List[Dict[str, str]]:
+        findings: List[Dict[str, str]] = []
+        seen = set()
+        for pattern, category, severity in self.secret_patterns:
+            for match in re.finditer(pattern, text or ""):
+                if category == "variable_ref":
+                    name = match.group(1)
+                    if name in self.ignored_variable_refs:
+                        continue
+                    key = f"var:{name}"
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    findings.append({"kind": "ci_variable_ref", "name": name, "severity": "info"})
                     continue
-                key = f"var:{name}"
+                var_name = match.group(1) if match.lastindex and match.lastindex >= 1 else category
+                value = match.group(2) if match.lastindex and match.lastindex >= 2 else match.group(0)
+                key = f"{var_name}:{value[:20]}"
                 if key in seen:
                     continue
                 seen.add(key)
-                findings.append({"kind": "ci_variable_ref", "name": name, "severity": "info"})
+                masked = value[:4] + "…" + value[-4:] if len(value) > 12 else "…"
+                findings.append(
+                    {
+                        "kind": "embedded_secret",
+                        "category": category,
+                        "name": str(var_name),
+                        "value_masked": masked,
+                        "severity": severity,
+                    }
+                )
+        return findings
+
+    def scan(self, http_request: Callable[..., Any]) -> List[Dict[str, Any]]:
+        findings: List[Dict[str, Any]] = []
+        for path in self.ci_paths:
+            response = http_request(method="GET", path=path, allow_redirects=False, timeout=10)
+            if not response or int(getattr(response, "status_code", 0) or 0) != 200:
                 continue
-            var_name = match.group(1) if match.lastindex and match.lastindex >= 1 else category
-            value = match.group(2) if match.lastindex and match.lastindex >= 2 else match.group(0)
-            key = f"{var_name}:{value[:20]}"
-            if key in seen:
+            body = str(getattr(response, "text", "") or "")
+            if not self.looks_like_gitlab_ci(body):
                 continue
-            seen.add(key)
-            masked = value[:4] + "…" + value[-4:] if len(value) > 12 else "…"
+            secrets = self.extract_ci_secrets(body)
+            severity = "critical" if any(s.get("severity") == "critical" for s in secrets) else "medium"
             findings.append(
                 {
-                    "kind": "embedded_secret",
-                    "category": category,
-                    "name": str(var_name),
-                    "value_masked": masked,
+                    "path": path,
+                    "kind": "gitlab_ci_exposed",
+                    "secrets": secrets[:20],
+                    "secret_count": len(secrets),
+                    "preview": body[:600],
                     "severity": severity,
                 }
             )
-    return findings
+        return findings
+
+
+_DEFAULT_PROBE = GitlabCiProbe()
+
+
+def extract_ci_secrets(text: str) -> List[Dict[str, str]]:
+    return _DEFAULT_PROBE.extract_ci_secrets(text)
 
 
 def scan_gitlab_ci(http_request: Callable[..., Any]) -> List[Dict[str, Any]]:
-    findings: List[Dict[str, Any]] = []
-    for path in _CI_PATHS:
-        response = http_request(method="GET", path=path, allow_redirects=False, timeout=10)
-        if not response or int(getattr(response, "status_code", 0) or 0) != 200:
-            continue
-        body = str(getattr(response, "text", "") or "")
-        if not _looks_like_gitlab_ci(body):
-            continue
-        secrets = extract_ci_secrets(body)
-        severity = "critical" if any(s.get("severity") == "critical" for s in secrets) else "medium"
-        findings.append(
-            {
-                "path": path,
-                "kind": "gitlab_ci_exposed",
-                "secrets": secrets[:20],
-                "secret_count": len(secrets),
-                "preview": body[:600],
-                "severity": severity,
-            }
-        )
-    return findings
+    return _DEFAULT_PROBE.scan(http_request)
 
 
-__all__ = ["extract_ci_secrets", "scan_gitlab_ci"]
+__all__ = ["GitlabCiProbe", "extract_ci_secrets", "scan_gitlab_ci"]

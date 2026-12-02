@@ -31,6 +31,9 @@ class Module(Post, KubernetesSessionMixin):
                 "consumes_capabilities": ["k8s_pods"],
                 "produces_capabilities": [{"capability": "pod_shell", "from_detail": ""}],
                 "suggested_followups": [
+                    "post/shell/linux/gather/detect_docker",
+                    "post/shell/linux/gather/container_escape_check",
+                    "post/shell/linux/gather/hardening_audit",
                     "post/kubernetes/pivot/port_forward",
                     "post/kubernetes/gather/secrets",
                 ],

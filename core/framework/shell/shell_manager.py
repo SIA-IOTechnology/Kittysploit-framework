@@ -46,6 +46,7 @@ from .dns_shell import DNSShell
 from .ftp_shell import FTPShell
 from .aws_sqs_shell import AWSSQSShell
 from .aws_sqs_command_shell import AWSSQSCommandShell
+from .aws_local_command_shell import AwsLocalCommandShell
 from .android_shell import AndroidShell
 from .email_shell import EmailShell
 from .quic_shell import QuicShell
@@ -79,6 +80,7 @@ AzureRunCommandShell = _lazy_import('.azure_run_command_shell', 'AzureRunCommand
 GcpComputeSshShell = _lazy_import('.gcp_compute_ssh_shell', 'GcpComputeSshShell')
 GcpApiShell = _lazy_import('.gcp_api_shell', 'GcpApiShell')
 KubernetesShell = _lazy_import('.kubernetes_shell', 'KubernetesShell')
+CicdShell = _lazy_import('.cicd_shell', 'CicdShell')
 BleShell = _lazy_import('.ble_shell', 'BleShell')
 
 class ShellManager:
@@ -118,12 +120,14 @@ class ShellManager:
             'gcp_compute_ssh': GcpComputeSshShell,
             'gcp_api': GcpApiShell,
             'kubernetes': KubernetesShell,
+            'cicd': CicdShell,
             'ble': BleShell,
             'mqtt': MQTTShell,
             'dns': DNSShell,
             'ftp': FTPShell,
             'aws_sqs': AWSSQSShell,
             'aws_sqs_command': AWSSQSCommandShell,
+            'aws_local_command': AwsLocalCommandShell,
             'android': AndroidShell,
             'email': EmailShell,
             'quic': QuicShell,
@@ -161,7 +165,7 @@ class ShellManager:
                     return None
             if shell_type == "javascript" and browser_server:
                 shell = shell_class(session_id, session_type, browser_server)
-            elif shell_type in ("ssh", "php", "mysql", "postgresql", "redis", "ldap", "mongodb", "elasticsearch", "mssql", "winrm", "smb", "s7comm", "modbus", "opcua", "bacnet", "dnp3", "iec104", "iec61850", "coap", "onvif", "upnp", "rtsp", "matter", "polling", "azure_run_command", "gcp_compute_ssh", "gcp_api", "kubernetes", "ble", "mqtt", "dns", "ftp", "aws_sqs", "aws_sqs_command", "android", "email", "quic", "http_cmd", "classic"):
+            elif shell_type in ("ssh", "php", "mysql", "postgresql", "redis", "ldap", "mongodb", "elasticsearch", "mssql", "winrm", "smb", "s7comm", "modbus", "opcua", "bacnet", "dnp3", "iec104", "iec61850", "coap", "onvif", "upnp", "rtsp", "matter", "polling", "azure_run_command", "gcp_compute_ssh", "gcp_api", "kubernetes", "ble", "mqtt", "dns", "ftp", "aws_sqs", "aws_sqs_command", "aws_local_command", "android", "email", "quic", "http_cmd", "classic"):
                 # These shells need framework to get connection from listener
                 framework = kwargs.get('framework')
                 shell = shell_class(session_id, session_type, framework)
@@ -293,31 +297,42 @@ class ShellManager:
                         shell_type = 'gcp_api'
                     elif session_type == 'kubernetes':
                         shell_type = 'kubernetes'
+                    elif session_type == 'cicd':
+                        shell_type = 'cicd'
+                    elif session_type == 'mcp':
+                        shell_type = 'http_cmd'
                     elif session_type == 'ble':
                         shell_type = 'ble'
                     elif session_type == 'mqtt':
                         shell_type = 'mqtt'
                     elif session_type == 'dns':
                         shell_type = 'dns'
+                    elif session_type == 'browser':
+                        shell_type = 'javascript'
                     elif session_type == 'ftp':
                         shell_type = 'ftp'
                     elif session_type == 'quic':
                         shell_type = 'quic'
                     elif session_type == 'aws' or session_type == 'aws_sqs':
-                        # Check if it's a command executor or interactive shell
-                        if session_data and session_data.get('command_executor'):
+                        if session_data and session_data.get('local_aws'):
+                            shell_type = 'aws_local_command'
+                        elif session_data and session_data.get('command_executor'):
                             shell_type = 'aws_sqs_command'
                         else:
                             shell_type = 'aws_sqs'
                     else:
                         shell_type = 'classic'
                     
-                    # Try to create shell automatically
+                    create_kwargs = {"framework": framework}
+                    if shell_type == "javascript":
+                        create_kwargs["browser_server"] = (
+                            getattr(framework, "browser_server", None) if framework else None
+                        )
                     shell = self.create_shell(
                         session_id=session_id,
                         shell_type=shell_type,
                         session_type=session_type,
-                        framework=framework
+                        **create_kwargs,
                     )
         
         if not shell:

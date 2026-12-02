@@ -7,6 +7,7 @@ class Module(Auxiliary, Http_client):
     __info__ = {
         'name': 'Wordpress user enumeration',
         'description': "Try to extract wordpress user enumeration",
+        'author': ['KittySploit Team'],
         'tags': ['web', 'scanner', 'wordpress', 'enum'],
     'agent': {
         'risk': 'active',

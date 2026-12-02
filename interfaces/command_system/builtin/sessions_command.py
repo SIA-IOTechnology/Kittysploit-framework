@@ -352,6 +352,9 @@ Session Types:
             elif session and session.session_type and session.session_type.lower() == "kubernetes":
                 session_type = "kubernetes"
                 shell_type = "kubernetes"
+            elif session and session.session_type and session.session_type.lower() == "cicd":
+                session_type = "cicd"
+                shell_type = "cicd"
             elif session and session.session_type and session.session_type.lower() == "ble":
                 session_type = "ble"
                 shell_type = "ble"

@@ -5,9 +5,33 @@
 Help command implementation with improved organization and formatting
 """
 
+import locale
+import os
+
 from interfaces.command_system.base_command import BaseCommand
 from core.output_handler import print_info, print_error, print_success, print_status, print_warning
 from colorama import Fore, Style
+
+
+def _resolve_help_lang() -> str:
+    """Return 'fr' when UI/help should be French (env or OS locale)."""
+    for key in ("KITTYSPLOIT_LANG", "KITTYCOSMIC_LANG", "LANG", "LANGUAGE"):
+        val = (os.environ.get(key) or "").strip().lower().replace("_", "-")
+        if val.startswith("fr"):
+            return "fr"
+    try:
+        try:
+            locale.setlocale(locale.LC_CTYPE, "")
+        except locale.Error:
+            pass
+        loc = locale.getlocale(locale.LC_CTYPE)
+        tag = ((loc[0] if loc else None) or "").lower()
+        if tag.startswith("fr"):
+            return "fr"
+    except Exception:
+        pass
+    return "en"
+
 
 class HelpCommand(BaseCommand):
     """Command to display help information"""
@@ -21,7 +45,7 @@ class HelpCommand(BaseCommand):
             'use', 'search', 'show', 'set', 'run', 'back', 'check', 'reload'
         ],
         'Workspace & Data': [
-            'workspace', 'sync', 'host', 'vuln', 'history', 'report', 'export', 'campaign'
+            'workspace', 'pro', 'sync', 'host', 'vuln', 'history', 'report', 'export', 'campaign'
         ],
         'Sessions & Shells': [
             'sessions', 'shell', 'listen', 'msf', 'route'
@@ -52,14 +76,33 @@ class HelpCommand(BaseCommand):
         ]
     }
 
-    STANDALONE_TOOLS = {
+    STANDALONE_TOOLS_EN = {
         'kittyrelay': (
             'Standalone P2P rendezvous hub (no framework, stdlib only). '
             'Run on a VPS: kittyrelay --host 0.0.0.0 --port 9000. '
             'Then use listeners/multi/p2p_relay with role=operator in KittySploit.'
         ),
     }
-    
+
+    STANDALONE_TOOLS_FR = {
+        'kittyrelay': (
+            'Relais P2P autonome (hors framework, stdlib uniquement). '
+            'Sur un VPS : kittyrelay --host 0.0.0.0 --port 9000. '
+            'Puis dans KittySploit : use listeners/multi/p2p_relay avec role=operator.'
+        ),
+    }
+
+    # Backward-compatible alias
+    STANDALONE_TOOLS = STANDALONE_TOOLS_EN
+
+    def _standalone_tools(self):
+        if _resolve_help_lang() == "fr":
+            return self.STANDALONE_TOOLS_FR
+        return self.STANDALONE_TOOLS_EN
+
+    def _is_french_help(self) -> bool:
+        return _resolve_help_lang() == "fr"
+
     @property
     def name(self) -> str:
         return "help"
@@ -219,20 +262,27 @@ class HelpCommand(BaseCommand):
     
     def _print_standalone_tools(self):
         """List CLI tools shipped beside the interactive console."""
-        if not self.STANDALONE_TOOLS:
+        tools = self._standalone_tools()
+        if not tools:
             return
-        print_info("┌─ Standalone tools (shell, not console commands)")
+        if self._is_french_help():
+            print_info("┌─ Outils autonomes (shell, pas des commandes console)")
+        else:
+            print_info("┌─ Standalone tools (shell, not console commands)")
         print_info("│")
-        for name, description in sorted(self.STANDALONE_TOOLS.items()):
+        for name, description in sorted(tools.items()):
             line = self._format_command_single((name, description))
             print_info(f"│  {line}")
         print_info("│")
-        print_info("  Tip: help kittyrelay  —  details for the relay hub")
+        if self._is_french_help():
+            print_info("  Astuce : help kittyrelay  —  détails sur le relais")
+        else:
+            print_info("  Tip: help kittyrelay  —  details for the relay hub")
         print_info("")
     
     def _show_command_help(self, command_name: str):
         """Show help for a specific command"""
-        if command_name in self.STANDALONE_TOOLS:
+        if command_name in self._standalone_tools():
             self._print_standalone_tool_help(command_name)
             return
         try:
@@ -250,18 +300,30 @@ class HelpCommand(BaseCommand):
     
     def _print_standalone_tool_help(self, tool_name: str):
         """Show help for a standalone shell tool."""
-        description = self.STANDALONE_TOOLS.get(tool_name, "")
+        description = self._standalone_tools().get(tool_name, "")
         print_info()
-        print_info(f"Standalone tool: {tool_name}")
-        print_info(f"Description: {description}")
+        if self._is_french_help():
+            print_info(f"Outil autonome : {tool_name}")
+            print_info(f"Description : {description}")
+        else:
+            print_info(f"Standalone tool: {tool_name}")
+            print_info(f"Description: {description}")
         print_info()
         if tool_name == "kittyrelay":
-            print_info("Usage:")
-            print_info("  kittyrelay --host 0.0.0.0 --port 9000")
-            print_info("  python -m lib.relay --port 9000")
-            print_info("  python scripts/kittyrelay.py --port 9000   # git checkout, no pip install")
-            print_info()
-            print_info("KittySploit operator side:")
+            if self._is_french_help():
+                print_info("Utilisation :")
+                print_info("  kittyrelay --host 0.0.0.0 --port 9000")
+                print_info("  python -m lib.relay --port 9000")
+                print_info("  python scripts/kittyrelay.py --port 9000   # dépôt git, sans pip install")
+                print_info()
+                print_info("Côté opérateur KittySploit :")
+            else:
+                print_info("Usage:")
+                print_info("  kittyrelay --host 0.0.0.0 --port 9000")
+                print_info("  python -m lib.relay --port 9000")
+                print_info("  python scripts/kittyrelay.py --port 9000   # git checkout, no pip install")
+                print_info()
+                print_info("KittySploit operator side:")
             print_info("  use listeners/multi/p2p_relay")
             print_info("  set role operator")
             print_info("  set relay_host <hub-ip>")

@@ -289,6 +289,10 @@ class KubernetesClient:
         ns = namespace or self.namespace
         return self.get(f"/api/v1/namespaces/{quote(ns, safe='')}/secrets/{quote(name, safe='')}")
 
+    def list_service_accounts(self, namespace: Optional[str] = None) -> K8sResponse:
+        ns = namespace or self.namespace
+        return self.get(f"/api/v1/namespaces/{quote(ns, safe='')}/serviceaccounts")
+
     def list_roles(self, namespace: Optional[str] = None) -> K8sResponse:
         ns = namespace or self.namespace
         return self.get(f"/apis/rbac.authorization.k8s.io/v1/namespaces/{quote(ns, safe='')}/roles")

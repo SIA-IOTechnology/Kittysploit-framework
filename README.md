@@ -1,6 +1,9 @@
-# KittySploit
+<h1 align="center">
+  <img src="static/logo.jpg" alt="KittySploit logo" width="88" style="vertical-align: middle;" />
+  KittySploit
+</h1>
 
-**Find it. Exploit it. Hold the session — one console.**
+<p align="center"><strong>Find it. Exploit it. Hold the session — one console.</strong></p>
 
 KittySploit is an exploitation and post-exploitation framework: recon and scanning, **800+ exploits**, interactive sessions across **60+ session connectors**, and post modules without juggling separate tools. Optional local-LLM **agent** missions, built-in C2, marketplace UI extensions, and collaboration when you need a team on the same target.
 

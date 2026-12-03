@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional
 
 
 BROWSER_AUX_PREFERRED: tuple[str, ...] = (
-    "browser_auxiliary/misc/detect_properties",
-    "browser_auxiliary/misc/generate_fingerprint",
-    "browser_auxiliary/misc/keylogger",
-    "browser_auxiliary/misc/find_similar_sessions",
+    "post/browser/gather/detect_properties",
+    "post/browser/gather/generate_fingerprint",
+    "post/browser/manage/keylogger",
+    "post/browser/gather/find_similar_sessions",
 )
 
 BROWSER_C2_TECHNIQUES = ("T1189", "T1566", "T1071.001")

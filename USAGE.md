@@ -319,7 +319,7 @@ run
 ```bash
 browser_server start
 browser_server inject
-use browser_exploits/misc/fake_captcha_reverse_shell
+use post/browser/exploit/misc/fake_captcha_reverse_shell
 run
 sessions list
 ```

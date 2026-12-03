@@ -1,4 +1,5 @@
 from kittysploit import *
+from lib.post.shell.platform_detect import detect_shell_platform
 
 
 class Module(Post):
@@ -12,7 +13,8 @@ class Module(Post):
             SessionType.METERPRETER,
             SessionType.SSH,
             SessionType.PHP,
-            SessionType.PYTHON],
+            SessionType.PYTHON,
+        ],
     'agent': {
         'risk': 'intrusive',
         'effects': ['active_exploitation'],
@@ -44,7 +46,12 @@ class Module(Post):
     },
     }
 
-    target = OptChoice("auto", "Target platform: auto, unix, windows", False, choices=["auto", "unix", "windows"])
+    target = OptChoice(
+        "auto",
+        "Target platform: auto, unix, windows, macos",
+        False,
+        choices=["auto", "unix", "windows", "macos"],
+    )
     timeout_safe = OptBool(True, "Prefer short commands that should not block fragile shells", False)
 
     UNIX_COMMANDS = (
@@ -57,6 +64,17 @@ class Module(Post):
         ("interpreters", "for c in sh bash dash ash zsh ksh python3 python perl ruby php node lua busybox socat nc ncat curl wget openssl base64; do command -v \"$c\" 2>/dev/null; done"),
         ("container hints", "cat /proc/1/cgroup 2>/dev/null | head -n 5; test -f /.dockerenv && echo /.dockerenv"),
         ("limits", "ulimit -a 2>/dev/null | head -n 20"),
+    )
+
+    MACOS_COMMANDS = (
+        ("identity", "id; whoami"),
+        ("sw_vers", "sw_vers 2>/dev/null"),
+        ("kernel", "uname -a"),
+        ("shell", "echo SHELL=$SHELL; echo TERM=$TERM"),
+        ("csrutil", "csrutil status 2>/dev/null || echo csrutil:unavailable"),
+        ("interpreters", "for c in sh bash zsh python3 osascript sqlite3 curl; do command -v $c 2>/dev/null; done"),
+        ("tcc hint", "ls \"$HOME/Library/Application Support/com.apple.TCC\" 2>/dev/null"),
+        ("launch agents", "ls \"$HOME/Library/LaunchAgents\" 2>/dev/null | head -n 15"),
     )
 
     WINDOWS_COMMANDS = (
@@ -75,7 +93,12 @@ class Module(Post):
         print_status("Shell capability profiler")
         print_info(f"Profile: {platform}")
 
-        commands = self.WINDOWS_COMMANDS if platform == "windows" else self.UNIX_COMMANDS
+        if platform == "windows":
+            commands = self.WINDOWS_COMMANDS
+        elif platform == "macos":
+            commands = self.MACOS_COMMANDS
+        else:
+            commands = self.UNIX_COMMANDS
         results = {}
         for label, command in commands:
             output = self._run_cmd(command)
@@ -84,7 +107,7 @@ class Module(Post):
 
         print_info("-" * 80)
         print_status("Recommended next moves")
-        for hint in self._build_hints(platform, results):
+        for hint in self._build_hints(platform if platform != "macos" else "unix", results):
             print_info(f"  - {hint}")
 
         print_info("=" * 80)
@@ -107,19 +130,7 @@ class Module(Post):
         return f"({command}) 2>&1"
 
     def _detect_platform(self) -> str:
-        selected = str(self.target or "auto").strip().lower()
-        if selected == "windows":
-            return "windows"
-        if selected == "unix":
-            return "unix"
-
-        unix_probe = self._plain_cmd("uname -s 2>/dev/null")
-        if unix_probe:
-            return "unix"
-        win_probe = self._plain_cmd("cmd /c ver")
-        if "windows" in win_probe.lower():
-            return "windows"
-        return "unix"
+        return detect_shell_platform(self._plain_cmd, str(self.target or "auto"))
 
     def _plain_cmd(self, command: str) -> str:
         try:

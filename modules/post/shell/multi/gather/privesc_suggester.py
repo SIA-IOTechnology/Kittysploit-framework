@@ -1,4 +1,5 @@
 from kittysploit import *
+from lib.post.shell.platform_detect import detect_shell_platform
 
 
 class Module(Post):
@@ -34,7 +35,12 @@ class Module(Post):
         },
     }
 
-    target = OptChoice("auto", "Target platform: auto, unix, windows", False, choices=["auto", "unix", "windows"])
+    target = OptChoice(
+        "auto",
+        "Target platform: auto, unix, windows, macos",
+        False,
+        choices=["auto", "unix", "windows", "macos"],
+    )
     include_sudo = OptBool(True, "Include sudo -n -l on Unix targets", False)
     include_services = OptBool(True, "Include Windows service misconfig hints", False)
 
@@ -47,6 +53,16 @@ class Module(Post):
         ("cron writable", "find /etc/cron* /var/spool/cron -writable 2>/dev/null | head -n 20"),
         ("docker group", "getent group docker 2>/dev/null; test -S /var/run/docker.sock && ls -l /var/run/docker.sock"),
         ("interpreters", "for c in python3 python perl ruby gcc make nmap vim find awk sed; do command -v $c 2>/dev/null; done"),
+    )
+
+    MACOS_CHECKS = (
+        ("identity", "id; groups"),
+        ("admin", "dscl . -read Groups/admin GroupMembership 2>/dev/null"),
+        ("sudo", "sudo -n -l 2>/dev/null"),
+        ("csrutil", "csrutil status 2>/dev/null"),
+        ("tcc", "tccutil list 2>/dev/null | head -n 25"),
+        ("writable", "find /etc /tmp /var/tmp -writable -type f 2>/dev/null | head -n 25"),
+        ("launchd user", "ls \"$HOME/Library/LaunchAgents\" 2>/dev/null"),
     )
 
     WINDOWS_CHECKS = (
@@ -65,7 +81,12 @@ class Module(Post):
         print_status("Privesc suggester")
         print_info(f"Platform: {platform}")
 
-        checks = self.WINDOWS_CHECKS if platform == "windows" else self.UNIX_CHECKS
+        if platform == "windows":
+            checks = self.WINDOWS_CHECKS
+        elif platform == "macos":
+            checks = self.MACOS_CHECKS
+        else:
+            checks = self.UNIX_CHECKS
         collected = {}
         for label, command in checks:
             if label == "capabilities" and platform == "unix" and not self._cmd("command -v getcap >/dev/null 2>&1 && echo yes"):
@@ -74,7 +95,7 @@ class Module(Post):
             collected[label] = output
             self._print_block(label, output)
 
-        if platform == "unix" and self.include_sudo:
+        if platform in ("unix", "macos") and self.include_sudo:
             sudo_out = self._cmd("sudo -n -l 2>/dev/null")
             collected["sudo"] = sudo_out
             self._print_block("sudo -l", sudo_out)
@@ -102,14 +123,7 @@ class Module(Post):
             return f"(failed: {exc})"
 
     def _detect_platform(self) -> str:
-        selected = str(self.target or "auto").strip().lower()
-        if selected in ("unix", "windows"):
-            return selected
-        if self._cmd("uname -s 2>/dev/null"):
-            return "unix"
-        if "windows" in self._cmd("cmd /c ver").lower():
-            return "windows"
-        return "unix"
+        return detect_shell_platform(self._cmd, str(self.target or "auto"))
 
     def _print_block(self, label: str, output: str):
         print_info("-" * 80)
@@ -124,7 +138,18 @@ class Module(Post):
         joined = "\n".join(data.values()).lower()
         out = []
 
-        if platform == "unix":
+        if platform == "macos":
+            if " admin " in joined or "admin" in data.get("admin", "").lower():
+                out.append({"severity": "medium", "title": "Admin group membership", "detail": "Review dscl admin members for privileged tooling."})
+            if "sip enabled" in joined or "system integrity protection" in joined:
+                out.append({"severity": "info", "title": "SIP enabled", "detail": "Many kernel / filesystem tampering paths are restricted."})
+            if data.get("launchd user"):
+                out.append({"severity": "medium", "title": "User LaunchAgents", "detail": "post/shell/macos/gather/launch_agents_audit"})
+            if data.get("tcc"):
+                out.append({"severity": "low", "title": "TCC entries visible", "detail": "post/shell/macos/gather/tcc_services_list"})
+            if "nopasswd" in joined:
+                out.append({"severity": "high", "title": "passwordless sudo", "detail": "sudo -l shows NOPASSWD rules."})
+        elif platform == "unix":
             if "uid=0" in joined or "root" in data.get("identity", "").splitlines()[0].lower():
                 out.append({"severity": "info", "title": "Already root", "detail": "Current identity appears privileged."})
             if "(root)" in data.get("sudo", "").lower() or "nopasswd" in joined:

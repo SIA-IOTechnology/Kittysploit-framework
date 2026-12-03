@@ -440,9 +440,7 @@ class ModuleExecutor:
     @staticmethod
     def _reset_browser_auxiliary_flags(module: Any) -> None:
         try:
-            from core.framework.browser_auxiliary import BrowserAuxiliary
-
-            if isinstance(module, BrowserAuxiliary):
+            if hasattr(module, "_reset_auto_return_flags"):
                 module._reset_auto_return_flags()
         except ImportError:
             pass
@@ -450,9 +448,7 @@ class ModuleExecutor:
     @staticmethod
     def _apply_browser_auxiliary_auto_return(module: Any, result: Any) -> Any:
         try:
-            from core.framework.browser_auxiliary import BrowserAuxiliary
-
-            if result is None and isinstance(module, BrowserAuxiliary):
+            if result is None and hasattr(module, "_execute_js_called"):
                 if (
                     hasattr(module, "_execute_js_called")
                     and module._execute_js_called

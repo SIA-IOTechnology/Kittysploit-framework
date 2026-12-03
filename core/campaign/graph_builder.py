@@ -58,7 +58,7 @@ PATH_TECHNIQUE_HINTS: Tuple[Tuple[str, str], ...] = (
     ("auxiliary/scanner", "T1595"),
     ("auxiliary/osint", "T1590"),
     ("auxiliary/crawler", "T1594"),
-    ("browser_auxiliary/", "T1189"),
+    ("post/browser/", "T1189"),
     ("browser_server", "T1071.001"),
 )
 

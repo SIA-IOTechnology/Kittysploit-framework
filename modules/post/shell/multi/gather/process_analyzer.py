@@ -1,6 +1,8 @@
 from kittysploit import *
 import re
 
+from lib.post.shell.platform_detect import detect_shell_platform
+
 
 class Module(Post):
     __info__ = {
@@ -40,7 +42,12 @@ class Module(Post):
     },
     }
 
-    target = OptChoice("auto", "Target platform: auto, linux, windows", False, choices=["auto", "linux", "windows"])
+    target = OptChoice(
+        "auto",
+        "Target platform: auto, linux, windows, macos",
+        False,
+        choices=["auto", "linux", "windows", "macos"],
+    )
     max_processes = OptInteger(120, "Maximum process lines to inspect", False)
     max_results = OptInteger(40, "Maximum suspicious lines to print", False)
 
@@ -61,15 +68,10 @@ class Module(Post):
         print_status("=" * 60)
 
     def _detect_platform(self) -> str:
-        selected = str(self.target or "auto").strip().lower()
-        if selected in ("linux", "windows"):
-            return selected
-        if self._run_cmd("uname -s 2>/dev/null"):
+        platform = detect_shell_platform(self._run_cmd, str(self.target or "auto"))
+        if platform == "unix":
             return "linux"
-        probe = self._run_cmd("cmd /c ver")
-        if probe and "windows" in probe.lower():
-            return "windows"
-        return "linux"
+        return platform
 
     def _score_line(self, line: str) -> int:
         score = 0

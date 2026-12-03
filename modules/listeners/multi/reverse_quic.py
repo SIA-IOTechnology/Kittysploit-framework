@@ -47,6 +47,9 @@ class Module(Listener):
     key_file = OptString("data/certs/quic/key.pem", "TLS private key (PEM)", True)
     alpn = OptString(DEFAULT_QUIC_ALPN, "QUIC ALPN token expected by the implant", True)
     auto_cert = OptBool(True, "Auto-generate self-signed cert when missing", False)
+    trace_transport = OptBool(True, "Attach QUIC transport hints to new sessions", False)
+    allow_early_data_hint = OptBool(False, "Advertise 0-RTT / early-data lab flag on session", False)
+    multiplex_streams = OptBool(True, "Track auxiliary streams for post/quic multiplex probes", False)
 
     def run(self):
         if not AIOQUIC_AVAILABLE:
@@ -140,7 +143,15 @@ class Module(Listener):
                 "connection_type": "reverse",
                 "alpn": alpn_token,
                 "connection": client,
+                "quic_features": {
+                    "trace_transport": bool(self.trace_transport),
+                    "early_data_lab": bool(self.allow_early_data_hint),
+                    "multiplex_streams": bool(self.multiplex_streams),
+                    "differentiator": "quic_rfc9000",
+                },
             }
+            if self.trace_transport and hasattr(protocol, "_record_transport_hints"):
+                protocol._record_transport_hints()
             return (client, target, port_num, additional_data)
 
         except Exception as exc:

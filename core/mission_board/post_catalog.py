@@ -21,6 +21,12 @@ PINNED_POST: Dict[str, List[Dict[str, str]]] = {
         {"path": "post/shell/windows/gather/hashdump", "label": "Hashdump SAM", "risk": "intrusive"},
         {"path": "post/shell/windows/gather/dump_wifi_keys", "label": "WiFi keys"},
     ],
+    "macos": [
+        {"path": "post/shell/macos/gather/system_overview", "label": "System overview"},
+        {"path": "post/shell/macos/gather/tcc_surfaces", "label": "TCC surface"},
+        {"path": "post/shell/macos/gather/keychain_surface", "label": "Keychain surface"},
+        {"path": "post/shell/macos/gather/launch_agents_audit", "label": "LaunchAgents"},
+    ],
     "linux": [
         {"path": "post/shell/linux/gather/enum_users", "label": "Enum users"},
         {"path": "post/shell/linux/gather/enum_network", "label": "Enum network"},
@@ -29,12 +35,20 @@ PINNED_POST: Dict[str, List[Dict[str, str]]] = {
         {"path": "post/shell/linux/gather/gather_credentials", "label": "Credentials", "risk": "intrusive"},
         {"path": "post/shell/linux/busybox/enum_hosts", "label": "Busybox hosts"},
     ],
-    "browser": [],
+    "browser": [
+        {"path": "post/browser/gather/session_context", "label": "Browser session context"},
+        {"path": "post/browser/gather/cookies_storage_inventory", "label": "Cookies & storage"},
+        {"path": "post/browser/gather/get_cookies", "label": "Get cookies"},
+        {"path": "post/browser/manage/keylogger", "label": "Keylogger", "risk": "intrusive"},
+        {"path": "post/browser/exploit/misc/pastejacking", "label": "Pastejacking exploit", "risk": "intrusive"},
+        {"path": "post/browser/meta/placement_status", "label": "Browser module map"},
+    ],
 }
 
 PATH_PREFIX: Dict[str, str] = {
     "windows": "post/shell/windows/",
     "linux": "post/shell/linux/",
+    "macos": "post/shell/macos/",
     "browser": "post/browser/",
     "ssh": "post/",
     "php": "post/",
@@ -68,6 +82,9 @@ def resolve_session_profile(session: Mapping[str, Any]) -> str:
         if "win" in platform:
             return "windows"
         return "linux"
+
+    if "darwin" in platform or "macos" in platform:
+        return "macos"
 
     if "linux" in platform or "unix" in platform:
         return "linux"

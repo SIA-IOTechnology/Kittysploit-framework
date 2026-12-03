@@ -38,6 +38,7 @@ class BannerCommand(BaseCommand):
             version = f"v{VERSION}"
         
         tagline = "Advanced Penetration Testing Framework"
+        browser_hook_hint = "Browser hook: browser_server | use listeners/browser/browser_server | post/browser/*"
         author = "Developed by KittySploit Team"
         website = "https://kittysploit.com"
         
@@ -46,6 +47,7 @@ class BannerCommand(BaseCommand):
         print_info("\033[1m\033[94m{:^80}\033[0m".format(version))
         print_info("\033[93m{:^80}\033[0m".format(author))
         print_info("\033[93m{:^80}\033[0m".format(website))
+        print_info("\033[94m{:^80}\033[0m".format(browser_hook_hint))
         
         if 'framework' in kwargs and kwargs['framework']:
             framework = kwargs['framework']
@@ -58,16 +60,14 @@ class BannerCommand(BaseCommand):
                     
                     # Display modules in the specified order
                     module_order = [
-                        'exploits', 'auxiliary', 'browser_exploits', 'browser_auxiliary', 
-                        'payloads', 'prestage', 'encoders', 'transforms', 'listeners', 'workflow', 'backdoors', 'docker_environment', 'post', 
+                        'exploits', 'auxiliary',
+                        'payloads', 'prestage', 'encoders', 'transforms', 'listeners', 'workflow', 'backdoors', 'docker_environment', 'post',
                         'scanner', 'shortcut', 'analysis', 'plugins'
                     ]
                     
                     # Mapping for display names
                     display_name_map = {
                         'docker_environment': 'Docker environments',
-                        'browser_exploits': 'Browser Exploits',
-                        'browser_auxiliary': 'Browser Auxiliary',
                         'transforms': 'Transforms',
                     }
                     

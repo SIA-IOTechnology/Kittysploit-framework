@@ -41,3 +41,13 @@ class QuicSessionMixin:
         if hasattr(st, "value"):
             st = st.value
         return str(st).lower() == "quic"
+
+    def quic_transport_snapshot(self: "Post") -> dict:
+        try:
+            client = self.open_quic()
+            proto = client.protocol
+            if hasattr(proto, "transport_snapshot"):
+                return proto.transport_snapshot()
+        except Exception:
+            pass
+        return {}

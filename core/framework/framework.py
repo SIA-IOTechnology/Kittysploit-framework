@@ -669,8 +669,6 @@ class Framework:
                 ('modules/scanner', 'scanner'),  # Variante possible
                 ('modules/workflow', 'workflow'),
                 ('modules/listeners', 'listeners'),
-                ('modules/browser_exploits', 'browser_exploits'),
-                ('modules/browser_auxiliary', 'browser_auxiliary'),
                 ('modules/docker_environments', 'docker_environment'),
                 ('modules/post', 'post'),
                 ('modules/payloads', 'payloads'),
@@ -767,7 +765,7 @@ class Framework:
         """
         try:
             # Types de modules supportés
-            module_types = ['exploits', 'auxiliary', 'payloads', 'encoders', 'transforms', 'listeners', 'backdoors', 'prestage', 'workflow', 'browser_exploits', 'browser_auxiliary', 'docker_environment', 'environments', 'post', 'scanner', 'shortcut', 'analysis']
+            module_types = ['exploits', 'auxiliary', 'payloads', 'encoders', 'transforms', 'listeners', 'backdoors', 'prestage', 'workflow', 'docker_environment', 'environments', 'post', 'scanner', 'shortcut', 'analysis']
             counts = {}
             
             # Récupérer les comptages depuis la base de données
@@ -836,7 +834,7 @@ class Framework:
                 return counts
             
             # Types de modules supportés
-            module_types = ['exploits', 'auxiliary', 'payloads', 'encoders', 'transforms', 'listeners', 'backdoors', 'prestage', 'workflow', 'browser_exploits', 'browser_auxiliary', 'docker_environment', 'environments', 'post', 'scanner', 'shortcut', 'analysis']
+            module_types = ['exploits', 'auxiliary', 'payloads', 'encoders', 'transforms', 'listeners', 'backdoors', 'prestage', 'workflow', 'docker_environment', 'environments', 'post', 'scanner', 'shortcut', 'analysis']
             
             for module_type in module_types:
                 # Map module_type to directory name

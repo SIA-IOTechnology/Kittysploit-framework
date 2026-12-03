@@ -7,6 +7,7 @@ from core.framework.listener import Listener
 from core.framework.dockerenvironment import DockerEnvironment
 from core.framework.vagrantenvironment import VagrantEnvironment
 from core.framework.post import Post
+from core.framework.browser_post import BrowserPost
 from core.framework.backdoor import Backdoor
 from core.framework.prestage import Prestage
 from core.framework.local_exploit import LocalExploit
@@ -28,6 +29,7 @@ __all__ = [
     'DockerEnvironment',
     'VagrantEnvironment',
     'Post',
+    'BrowserPost',
     'Backdoor',
     'Prestage',
     'LocalExploit',

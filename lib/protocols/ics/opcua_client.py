@@ -172,3 +172,98 @@ def browse_opcua_nodes(
             node_id=node_id,
         )
     )
+
+
+async def _read_value_async(
+    url: str,
+    node_id: str,
+    *,
+    username: str = "",
+    password: str = "",
+) -> tuple[Optional[object], str]:
+    if not ASYNCUA_AVAILABLE:
+        return None, "asyncua not installed — pip install asyncua"
+    client = Client(url=url, timeout=4)
+    if username:
+        client.set_user(username)
+        client.set_password(password)
+    try:
+        await client.connect()
+        node = client.get_node(node_id)
+        value = await node.read_value()
+        data_type = await node.read_data_type_as_variant_type()
+        return value, f"ok ({data_type})"
+    except Exception as exc:
+        return None, str(exc)
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
+
+def read_opcua_value(
+    host: str,
+    port: int = 4840,
+    node_id: str = "ns=2;i=1",
+    ssl: bool = False,
+    *,
+    username: str = "",
+    password: str = "",
+    endpoint: str = "",
+) -> tuple[Optional[object], str]:
+    """Read a single OPC UA node value; returns (value, status_or_error)."""
+    import asyncio
+
+    url = endpoint or _build_url(host, port, ssl)
+    return asyncio.run(
+        _read_value_async(url, node_id, username=username, password=password)
+    )
+
+
+async def _write_value_async(
+    url: str,
+    node_id: str,
+    value: object,
+    *,
+    username: str = "",
+    password: str = "",
+) -> tuple[bool, str]:
+    if not ASYNCUA_AVAILABLE:
+        return False, "asyncua not installed — pip install asyncua"
+    client = Client(url=url, timeout=4)
+    if username:
+        client.set_user(username)
+        client.set_password(password)
+    try:
+        await client.connect()
+        node = client.get_node(node_id)
+        await node.write_value(value)
+        return True, "ok"
+    except Exception as exc:
+        return False, str(exc)
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
+
+def write_opcua_value(
+    host: str,
+    port: int = 4840,
+    node_id: str = "ns=2;i=1",
+    value: object = 0,
+    ssl: bool = False,
+    *,
+    username: str = "",
+    password: str = "",
+    endpoint: str = "",
+) -> tuple[bool, str]:
+    """Write a value to an OPC UA node; returns (success, status_or_error)."""
+    import asyncio
+
+    url = endpoint or _build_url(host, port, ssl)
+    return asyncio.run(
+        _write_value_async(url, node_id, value, username=username, password=password)
+    )

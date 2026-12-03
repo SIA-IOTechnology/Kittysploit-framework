@@ -76,6 +76,10 @@ PROTOCOL_PATH_HINTS = (
     ("auxiliary/gather/brute_dns", "dns"),
     ("listeners/web/", "http"),
     ("listeners/multi/", "tcp"),
+    ("post/browser/", "browser"),
+    ("listeners/multi/reverse_quic", "quic"),
+    ("post/quic/", "quic"),
+    ("post/shell/macos/", "macos"),
 )
 
 

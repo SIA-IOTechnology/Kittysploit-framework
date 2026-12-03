@@ -101,8 +101,22 @@ class ModuleLoader:
         import_path = module_path.replace("/", ".").lstrip(".")
         return f"modules.{import_path}"
 
+    @staticmethod
+    def normalize_module_path(module_path: str) -> str:
+        """Map legacy browser paths to canonical ``post/browser/*``."""
+        normalized = str(module_path or "").strip().strip("/")
+        try:
+            from core.utils.browser_legacy_paths import path_redirect
+
+            redirected = path_redirect(normalized)
+            if redirected and redirected != normalized:
+                return redirected
+        except Exception:
+            pass
+        return normalized
+
     def _module_file_candidates(self, module_path: str) -> Tuple[str, str]:
-        normalized = module_path.strip().strip("/")
+        normalized = self.normalize_module_path(module_path.strip().strip("/"))
         with_py = os.path.join(self.modules_path, normalized.replace("/", os.sep) + ".py")
         without_py = os.path.join(self.modules_path, normalized.replace("/", os.sep))
         return with_py, without_py
@@ -585,6 +599,7 @@ class ModuleLoader:
         """
         self.last_load_failure = None
         try:
+            module_path = self.normalize_module_path(module_path)
             if not load_only and module_path in self.modules_cache:
                 instance = self.modules_cache[module_path]
                 if framework is not None:

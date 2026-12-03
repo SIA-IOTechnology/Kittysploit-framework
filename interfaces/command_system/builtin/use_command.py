@@ -8,6 +8,10 @@ Use command implementation
 from interfaces.command_system.base_command import BaseCommand
 from core.output_handler import print_info, print_success, print_error, print_warning, print_table, table_render_width
 from core.framework.option.base_option import Option as BaseOption
+from core.framework.option.option_display import (
+    decorate_option_description,
+    format_option_current_value,
+)
 from core.utils.privileges import is_root, is_admin
 import os
 from typing import Any, Dict, Optional
@@ -175,21 +179,13 @@ Examples:
                                 else:
                                     current_value = option_obj
                             
-                            # Format current value - handle booleans and None correctly
-                            if current_value is None:
-                                value_str = ""
-                            elif isinstance(current_value, bool):
-                                # Always display boolean values as True/False
-                                value_str = str(current_value)
-                            elif current_value == "":
-                                value_str = ""
-                            else:
-                                value_str = str(current_value)
-                            
+                            value_str = format_option_current_value(option_descriptor, current_value)
+
                             # Format required
                             req_text = "yes" if required else "no"
-                            
-                            rows.append([name, value_str, req_text, description])
+
+                            desc_text = decorate_option_description(option_descriptor, description)
+                            rows.append([name, value_str, req_text, desc_text])
                     
                     # Display table
                     table_kwargs = {

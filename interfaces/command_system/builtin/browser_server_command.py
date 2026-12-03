@@ -7,9 +7,8 @@ Browser Server Command - BeEF-like browser exploitation framework
 
 from interfaces.command_system.base_command import BaseCommand
 from core.output_handler import print_info, print_success, print_error, print_warning, print_status
+from lib.post.browser.server_bootstrap import start_browser_server, stop_browser_server
 import argparse
-import threading
-import time
 
 class BrowserServerCommand(BaseCommand):
     """Command to manage the browser exploitation server"""
@@ -109,96 +108,20 @@ class BrowserServerCommand(BaseCommand):
         except SystemExit:
             return False
         
-        # Check if server is already running
-        if hasattr(self.framework, 'browser_server') and self.framework.browser_server and self.framework.browser_server.is_running():
-            print_warning("[!] Browser server is already running")
-            return True
-        
-        # If obfuscation-level is specified, automatically enable obfuscation
         obfuscate_enabled = parsed_args.obfuscation_level is not None
         obfuscation_level = parsed_args.obfuscation_level if obfuscate_enabled else "simple"
-        
-        print_status(f"Starting browser server on {parsed_args.host}:{parsed_args.port}")
-        print_status(f"Request timeout: {parsed_args.timeout} seconds")
-        if obfuscate_enabled:
-            print_status(f"JavaScript obfuscation: ENABLED ({obfuscation_level})")
-        else:
-            print_status(f"JavaScript obfuscation: DISABLED")
-        
-        try:
-            # Import and start the browser server
-            from core.browser_server import BrowserServer
-            
-            self.framework.browser_server = BrowserServer(
-                host=parsed_args.host,
-                port=parsed_args.port,
-                timeout=parsed_args.timeout,
-                framework=self.framework,
-                obfuscate_js=obfuscate_enabled,
-                obfuscation_level=obfuscation_level
-            )
-            
-            # Start server in a separate thread
-            server_thread = threading.Thread(
-                target=self.framework.browser_server.start,
-                daemon=True
-            )
-            server_thread.start()
-            
-            # Display URL host: 0.0.0.0 means "all interfaces" and is not usable in a browser
-            url_host = "127.0.0.1" if (parsed_args.host == "0.0.0.0" or parsed_args.host == "") else parsed_args.host
-            
-            # Wait and check multiple times to ensure server started
-            max_attempts = 5
-            for attempt in range(max_attempts):
-                time.sleep(0.5)  # Wait 0.5 seconds between checks
-                if self.framework.browser_server.is_running():
-                    print_success(f"Browser server started successfully!")
-                    print_status(f"Injection script available at: http://{url_host}:{parsed_args.port}/inject.js")
-                    print_status(f"XSS injection script: http://{url_host}:{parsed_args.port}/xss.js")
-                    print_status(f"Management interface: http://{url_host}:{parsed_args.port}/admin")
-                    print_status(f"Test page: http://{url_host}:{parsed_args.port}/test")
-                    if parsed_args.host == "0.0.0.0":
-                        print_info("(Listening on all interfaces; use this machine's IP from other hosts)")
-                    return True
-            
-            # If we get here, server didn't start in time
-            # But check one more time - sometimes the server starts but is_running() hasn't updated yet
-            time.sleep(0.5)
-            if self.framework.browser_server.is_running():
-                print_success(f"Browser server started successfully!")
-                print_status(f"Injection script available at: http://{url_host}:{parsed_args.port}/inject.js")
-                print_status(f"XSS injection script: http://{url_host}:{parsed_args.port}/xss.js")
-                print_status(f"Management interface: http://{url_host}:{parsed_args.port}/admin")
-                print_status(f"Test page: http://{url_host}:{parsed_args.port}/test")
-                if parsed_args.host == "0.0.0.0":
-                    print_info("(Listening on all interfaces; use this machine's IP from other hosts)")
-                return True
-            else:
-                print_error("Failed to start browser server (timeout waiting for server to start)")
-                return False
-                
-        except Exception as e:
-            print_error(f"Error starting browser server: {e}")
-            return False
+        return start_browser_server(
+            self.framework,
+            host=parsed_args.host,
+            port=parsed_args.port,
+            timeout=parsed_args.timeout,
+            obfuscate_js=obfuscate_enabled,
+            obfuscation_level=obfuscation_level,
+        )
     
     def stop_server(self) -> bool:
         """Stop the browser server"""
-        if not hasattr(self.framework, 'browser_server') or not self.framework.browser_server:
-            print_warning("Browser server is not running")
-            return True
-        
-        if not self.framework.browser_server.is_running():
-            print_warning("Browser server is not running")
-            return True
-        
-        try:
-            self.framework.browser_server.stop()
-            # Success message is printed by stop() method
-            return True
-        except Exception as e:
-            print_error(f"Error stopping browser server: {e}")
-            return False
+        return stop_browser_server(self.framework)
     
     def show_status(self) -> bool:
         """Show browser server status"""

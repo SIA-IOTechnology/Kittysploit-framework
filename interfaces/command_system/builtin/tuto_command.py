@@ -191,7 +191,7 @@ Backdoor modules provide or install persistent access (e.g. web shells, custom b
 Browser exploits run in the context of a victim's browser (client-side). They often rely on social engineering (e.g. fake CAPTCHA, malicious page) to get the user to open a URL.
 
   How to use:
-  1. use <browser_exploit_path>   e.g. use browser_exploits/misc/fake_captcha_reverse_shell
+  1. use <browser_exploit_path>   e.g. use post/browser/exploit/misc/fake_captcha_reverse_shell
   2. show options                  Set SRVHOST, SRVPORT, payload, etc.
   3. Start a listener if the payload is reverse (e.g. reverse_tcp)
   4. run                            Serve the page; share the URL with the target
@@ -208,7 +208,7 @@ Browser auxiliary modules perform support actions in the browser: keylogging, cr
 
   How to use:
   1. Establish a browser session (e.g. via browser_server and a hooked page).
-  2. use <browser_auxiliary_path>   e.g. use browser_auxiliary/misc/keylogger
+  2. use <browser_auxiliary_path>   e.g. use post/browser/manage/keylogger
   3. show options                    Set session or target browser
   4. set session <browser_session_id>  if required
   5. run                              Execute the module in the context of the browser session

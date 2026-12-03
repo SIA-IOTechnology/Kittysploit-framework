@@ -8,6 +8,10 @@ Show command implementation
 from interfaces.command_system.base_command import BaseCommand
 from core.output_handler import print_info, print_success, print_error, print_table, print_empty, print_status, print_warning, table_render_width
 from core.framework.option.base_option import Option as BaseOption
+from core.framework.option.option_display import (
+    decorate_option_description,
+    format_option_current_value,
+)
 import os
 import logging
 import ast
@@ -65,8 +69,9 @@ class ShowCommand(BaseCommand):
         ("obfuscators/", "transform"),
         ("workflow/", "workflow"),
         ("docker_environments/", "docker_environment"),
-        ("browser_exploits/", "browser_exploit"),
-        ("browser_auxiliary/", "browser_auxiliary"),
+        ("post/browser/exploit/", "exploits"),
+        ("post/browser/gather/", "post"),
+        ("post/browser/manage/", "post"),
         ("backdoors/", "backdoor"),
     ]
     
@@ -240,10 +245,10 @@ Examples:
                 self._show_modules_by_category("Docker environment", "docker_environment")
             elif show_type in ("backdoor", "backdoors"):
                 self._show_modules_by_category("Backdoor", "backdoor")
-            elif show_type in ("browser_auxiliary", "browser_aux"):
-                self._show_modules_by_category("Browser auxiliary", "browser_auxiliary")
+            elif show_type in ("browser_auxiliary", "browser_aux", "browser_post"):
+                self._show_modules_by_path_prefix("Browser post", "post/browser/", exclude_prefixes=("post/browser/exploit/", "post/browser/meta/"))
             elif show_type in ("browser_exploit", "browser_exploits"):
-                self._show_modules_by_category("Browser exploit", "browser_exploit")
+                self._show_modules_by_path_prefix("Browser exploit", "post/browser/exploit/")
             elif show_type == "nops":
                 self._show_nops()
             elif show_type == "workspaces":
@@ -432,22 +437,13 @@ Examples:
                     else:
                         current_value = option_obj
                 
-                # Format current value - handle booleans and None correctly
-                if current_value is None:
-                    value_str = ""
-                elif isinstance(current_value, bool):
-                    # Always display boolean values as True/False
-                    value_str = str(current_value)
-                elif current_value == "":
-                    value_str = ""
-                else:
-                    value_str = str(current_value)
-                
+                value_str = format_option_current_value(option_descriptor, current_value)
+
                 # Format required
                 req_text = "yes" if required else "no"
-                
+
                 # Format description (add advanced marker if needed)
-                desc_text = description
+                desc_text = decorate_option_description(option_descriptor, description)
                 if advanced:
                     desc_text += " (advanced)"
                 
@@ -518,21 +514,13 @@ Examples:
                     else:
                         current_value = option_obj
                 
-                # Format current value - handle booleans and None correctly
-                if current_value is None:
-                    value_str = ""
-                elif isinstance(current_value, bool):
-                    # Always display boolean values as True/False
-                    value_str = str(current_value)
-                elif current_value == "":
-                    value_str = ""
-                else:
-                    value_str = str(current_value)
-                
+                value_str = format_option_current_value(option_descriptor, current_value)
+
                 # Format required
                 req_text = "yes" if required else "no"
-                
-                rows.append([name, value_str, req_text, description])
+
+                desc_text = decorate_option_description(option_descriptor, description)
+                rows.append([name, value_str, req_text, desc_text])
         
         # Display table
         table_kwargs = {
@@ -577,6 +565,67 @@ Examples:
             print_info(f"No {label.lower()} modules found")
             return
         
+        heading = f"{label} modules ({len(modules)})"
+        self._print_module_table(modules, heading, include_type=False)
+
+    def _show_modules_by_path_prefix(
+        self,
+        label: str,
+        path_prefix: str,
+        *,
+        exclude_prefixes: tuple = (),
+    ):
+        """List modules under a filesystem path prefix (e.g. ``post/browser/``)."""
+        prefix = str(path_prefix or "").strip().strip("/") + "/"
+        excludes = tuple(str(p).strip().strip("/") + "/" for p in (exclude_prefixes or ()))
+        modules = []
+        try:
+            discovered_modules = self.framework.module_loader.discover_modules()
+        except Exception:
+            discovered_modules = {}
+
+        for module_path, file_path in discovered_modules.items():
+            normalized = str(module_path or "").strip().strip("/") + "/"
+            if not normalized.startswith(prefix):
+                continue
+            if any(normalized.startswith(ex) for ex in excludes):
+                continue
+            try:
+                if str(file_path).startswith("library://"):
+                    from core.workflows.module_bridge import (
+                        library_workflow_search_metadata,
+                        workflow_id_from_uri,
+                    )
+                    metadata = library_workflow_search_metadata(workflow_id_from_uri(file_path))
+                else:
+                    metadata = self._extract_module_metadata_from_source(file_path)
+                modules.append(
+                    {
+                        "path": module_path,
+                        "name": metadata.get("name") or module_path,
+                        "description": self._resolve_module_description(
+                            module_path,
+                            metadata.get("description", ""),
+                        ),
+                        "type": self._detect_module_type(module_path),
+                        "author": metadata.get("author", "Unknown"),
+                    }
+                )
+            except Exception:
+                modules.append(
+                    {
+                        "path": module_path,
+                        "name": module_path,
+                        "description": "No description",
+                        "type": self._detect_module_type(module_path),
+                        "author": "Unknown",
+                    }
+                )
+
+        modules.sort(key=lambda m: m.get("path", ""))
+        if not modules:
+            print_info(f"No {label.lower()} modules found")
+            return
         heading = f"{label} modules ({len(modules)})"
         self._print_module_table(modules, heading, include_type=False)
 

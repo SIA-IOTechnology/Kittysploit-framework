@@ -502,8 +502,11 @@ class ModuleSyncManager:
             'payloads/': 'payloads',
             'workflow/': 'workflow',
             'scanner/': 'scanner',
-            'browser_exploits/': 'exploits',  # Map to exploits
-            'browser_auxiliary/': 'auxiliary',  # Map to auxiliary
+            'post/browser/exploit/': 'exploits',
+            'post/browser/gather/': 'post',
+            'post/browser/manage/': 'post',
+            'post/browser/recon/': 'post',
+            'post/browser/csrf/': 'post',
             'listeners/': 'listeners',
             'encoders/': 'encoders',
             'transforms/': 'transform',

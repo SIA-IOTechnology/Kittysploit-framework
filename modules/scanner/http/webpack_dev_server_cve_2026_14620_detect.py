@@ -60,7 +60,7 @@ class Module(Scanner, Http_client):
                 "consumes_capabilities": [],
                 "option_bindings": {},
                 "suggested_followups": [
-                    "browser_auxiliary/check/webpack_dev_server_cve_2026_14620_csrf",
+                    "post/browser/check/webpack_dev_server_cve_2026_14620_csrf",
                 ],
             },
         },

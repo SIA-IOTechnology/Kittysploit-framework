@@ -87,7 +87,7 @@ _CHAIN_RULES: Sequence[Tuple[re.Pattern[str], Dict[str, Any], Optional[Dict[str,
                 {"capability": "xss_reflection", "from_detail": "xss_confirmed"},
             ],
             "suggested_followups": [
-                "browser_auxiliary/misc/xss_dom_scanner",
+                "post/browser/gather/xss_dom_scanner",
             ],
         },
         {"risk_signals_any": ["xss"], "min_params": 1},

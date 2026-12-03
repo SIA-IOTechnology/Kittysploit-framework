@@ -79,7 +79,7 @@ Events:
 
 Actions (combine one or more on the same rule):
     --command CMD                Run a native session command (shell / meterpreter / …)
-    --module PATH                Run a module with SESSION_ID preset (post/, browser_auxiliary/, …)
+    --module PATH                Run a module with SESSION_ID preset (post/, post/browser/…, …)
     --tag LABEL                  Append a tag to session metadata
     --opt NAME=VALUE             Module option (repeatable; only applies with --module)
 
@@ -97,9 +97,9 @@ Module notes:
 
     Browser hook example (alert on every new browser JS session):
         triggers add --event session.created --types browser \\
-            --module browser_auxiliary/misc/alert --opt message=KittySploit
+            --module post/browser/manage/alert --opt message=KittySploit
         triggers add --event session.created --types browser \\
-            --module browser_auxiliary/misc/alert message=KittySploit
+            --module post/browser/manage/alert message=KittySploit
 
     Post-exploit example:
         triggers add --event session.created --types shell --platforms linux \\
@@ -127,7 +127,7 @@ Shell command examples:
         parser = argparse.ArgumentParser(prog="triggers add", add_help=False)
         parser.add_argument("--event", required=True, help="Trigger event name")
         parser.add_argument("--command", help="Shell/meterpreter (or session-native) command")
-        parser.add_argument("--module", help="Module path (post/..., browser_auxiliary/..., etc.)")
+        parser.add_argument("--module", help="Module path (post/..., post/browser/gather/..., etc.)")
         parser.add_argument(
             "--opt",
             "--set",

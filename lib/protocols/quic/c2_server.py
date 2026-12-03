@@ -48,6 +48,10 @@ class C2ServerProtocol(QuicConnectionProtocol):
         self._dl_save_path: Optional[str] = None
         self._dl_file = None
         self._dl_buf = b""
+        self.aux_stream_ids: list[int] = []
+        self._stream_buffers: dict[int, bytearray] = {}
+        self._stream_ended: set[int] = set()
+        self.transport_notes: dict = {}
 
     def connection_made(self, transport):
         super().connection_made(transport)
@@ -70,6 +74,14 @@ class C2ServerProtocol(QuicConnectionProtocol):
         if self.command_stream_id is None:
             self.command_stream_id = event.stream_id
             logger.info("[QUIC C2] Command stream established: %s", event.stream_id)
+            self._record_transport_hints()
+            return
+
+        if event.stream_id != self.command_stream_id:
+            buf = self._stream_buffers.setdefault(event.stream_id, bytearray())
+            buf.extend(raw)
+            if event.end_stream:
+                self._stream_ended.add(event.stream_id)
             return
 
         if self._dl_state == _DL_WAIT_SIZE:
@@ -181,6 +193,80 @@ class C2ServerProtocol(QuicConnectionProtocol):
         self._quic.send_stream_data(self.command_stream_id, data, end_stream=False)
         self.transmit()
         return True
+
+    def open_auxiliary_stream(self, payload: bytes, *, end_stream: bool = True) -> Optional[int]:
+        """Open an extra QUIC stream (multiplexing probe) — does not replace the command stream."""
+        try:
+            sid = self._quic.get_next_available_stream_id(is_unidirectional=False)
+            self._quic.send_stream_data(sid, payload, end_stream=end_stream)
+            self.transmit()
+            self.aux_stream_ids.append(int(sid))
+            return int(sid)
+        except Exception as exc:
+            logger.warning("[QUIC C2] auxiliary stream failed: %s", exc)
+            return None
+
+    def _record_transport_hints(self) -> None:
+        notes = {
+            "command_stream_id": self.command_stream_id,
+            "peer": self.peer_address,
+        }
+        quic = getattr(self, "_quic", None)
+        if quic is not None:
+            for attr in (
+                "max_data",
+                "max_stream_data",
+                "version",
+                "original_destination_connection_id",
+                "tls",
+            ):
+                if hasattr(quic, attr):
+                    val = getattr(quic, attr)
+                    if attr == "tls":
+                        notes["tls_early_data"] = getattr(val, "early_data", None)
+                    else:
+                        notes[attr] = val
+        self.transport_notes = notes
+
+    def transport_snapshot(self) -> dict:
+        snap = dict(self.transport_notes or {})
+        snap["aux_stream_ids"] = list(self.aux_stream_ids)
+        snap["aux_stream_count"] = len(self.aux_stream_ids)
+        snap["command_stream_id"] = self.command_stream_id
+        return snap
+
+    def aux_stream_preview(self, stream_id: int, max_bytes: int = 256) -> str:
+        buf = self._stream_buffers.get(stream_id)
+        if not buf:
+            return ""
+        return buf[:max_bytes].decode("utf-8", errors="replace")
+
+    def send_stream_bytes(self, stream_id: int, data: bytes, *, end_stream: bool = False) -> bool:
+        try:
+            self._quic.send_stream_data(int(stream_id), data, end_stream=end_stream)
+            self.transmit()
+            return True
+        except Exception as exc:
+            logger.warning("[QUIC C2] stream send failed: %s", exc)
+            return False
+
+    def take_stream_bytes(self, stream_id: int, *, max_bytes: int = 8192) -> bytes:
+        buf = self._stream_buffers.get(int(stream_id))
+        if not buf:
+            return b""
+        if len(buf) <= max_bytes:
+            chunk = bytes(buf)
+            buf.clear()
+            return chunk
+        chunk = bytes(buf[:max_bytes])
+        del buf[:max_bytes]
+        return chunk
+
+    def stream_ended(self, stream_id: int) -> bool:
+        buf = self._stream_buffers.get(int(stream_id))
+        if buf and len(buf) > 0:
+            return False
+        return int(stream_id) in self._stream_ended
 
     def get_output(self) -> str:
         out = self.output_buffer.strip()

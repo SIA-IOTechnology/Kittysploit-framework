@@ -11,7 +11,7 @@ Available Encoders:
 - base64_encoder: Encodes JavaScript in base64 with atob() decoder
 
 Usage:
-    use modules/browser_auxiliary/execute_js_encoded
+    use modules/post/browser/manage/execute_js
     set session_id <target_session>
     set code alert('XSS')
     set encoder encoders/js/charcode

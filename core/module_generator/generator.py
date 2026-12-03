@@ -40,13 +40,13 @@ MODULE_KINDS = {
     },
     "browser_auxiliary": {
         "base": "BrowserAuxiliary",
-        "default_subpath": "browser_auxiliary/misc",
+        "default_subpath": "post/browser/gather",
         "http_mixin": False,
         "template": "check_run",
     },
     "browser_exploit": {
         "base": "BrowserExploit",
-        "default_subpath": "browser_exploits/multi",
+        "default_subpath": "post/browser/exploit/multi",
         "http_mixin": False,
         "template": "browser_exploit",
     },

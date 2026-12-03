@@ -145,8 +145,8 @@ def build_validation_chain(module_path: str) -> List[Dict[str, Any]]:
 
     if any(tok in lowered for tok in ("xss", "dom", "browser", "csrf", "session")):
         for browser_mod in (
-            "browser_auxiliary/misc/xss_dom_scanner",
-            "browser_auxiliary/misc/generate_fingerprint",
+            "post/browser/gather/xss_dom_scanner",
+            "post/browser/gather/generate_fingerprint",
         ):
             if not any(s.get("path") == browser_mod for s in steps):
                 steps.append({"tier": "browser_poc", "path": browser_mod, "reason": "browser attack surface"})

@@ -120,7 +120,7 @@ class XssBrowserHookMixin:
             for sid in (getattr(server, "sessions", {}) or {}):
                 if sid not in known:
                     print_success(f"New browser session: {sid}")
-                    print_info("Interact: sessions -i <id>  |  browser_auxiliary/* with session_id")
+                    print_info("Interact: sessions -i <id>  |  post/browser/* with session_id")
                     return sid
             time.sleep(poll_interval)
 

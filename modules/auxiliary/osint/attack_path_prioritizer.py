@@ -20,6 +20,7 @@ class Module(Auxiliary):
     domain_surface_file = OptString("", "JSON output from domain_surface_mapper", required=False)
     top_k = OptString("10", "Maximum prioritized paths to keep", required=False)
     output_file = OptString("", "Optional JSON output file", required=False)
+    MAX_AUTO_CONFIDENCE = 72
 
     def _to_int(self, value, default_value):
         try:
@@ -78,6 +79,9 @@ class Module(Auxiliary):
         signals["weak_http"] = len(weak_http)
         return signals
 
+    def _cap_confidence(self, value: int) -> int:
+        return min(self.MAX_AUTO_CONFIDENCE, max(5, int(value)))
+
     def _candidate_paths(self, target, signals):
         paths = []
 
@@ -87,8 +91,9 @@ class Module(Auxiliary):
                 "chain": [target, "js_secret_hint", "aws_principal", "iam_privesc_path"],
                 "impact": 5,
                 "effort": 3,
-                "confidence": min(95, 55 + (signals["key_hints"] * 5) + (signals["aws_privesc_paths"] * 4)),
-                "reason": "JS key hints and IAM escalation paths coexist.",
+                "confidence": self._cap_confidence(48 + (signals["key_hints"] * 3) + (signals["aws_privesc_paths"] * 3)),
+                "reason": "JS key hints and IAM escalation paths coexist (manual validation required).",
+                "assessment_only": True,
             })
 
         if signals["identity_presence"] > 0 and signals["breach_score"] >= 3:
@@ -97,8 +102,9 @@ class Module(Auxiliary):
                 "chain": [target, "identity_handles", "breach_signals", "account_takeover"],
                 "impact": 4,
                 "effort": 2,
-                "confidence": min(90, 45 + (signals["identity_presence"] * 2) + (signals["breach_score"] * 5)),
-                "reason": "High identity visibility combined with breach signals.",
+                "confidence": self._cap_confidence(40 + signals["identity_presence"] + (signals["breach_score"] * 3)),
+                "reason": "Identity visibility plus breach signals (correlation hypothesis).",
+                "assessment_only": True,
             })
 
         if signals["public_buckets"] > 0 and signals["external_domains"] > 0:
@@ -107,18 +113,20 @@ class Module(Auxiliary):
                 "chain": [target, "external_domains", "public_bucket", "sensitive_data_exposure"],
                 "impact": 4,
                 "effort": 1,
-                "confidence": min(92, 50 + (signals["public_buckets"] * 8)),
-                "reason": "Public bucket findings indicate probable accessible data.",
+                "confidence": self._cap_confidence(45 + (signals["public_buckets"] * 6)),
+                "reason": "Public bucket plus external web signals (verify bucket contents).",
+                "assessment_only": True,
             })
 
-        if signals["exposed_endpoints"] >= 8 and signals["weak_http"] > 0:
+        if signals["exposed_endpoints"] >= 12 and signals["weak_http"] > 0:
             paths.append({
                 "name": "Exposed API endpoints -> weak HTTP controls -> application compromise",
                 "chain": [target, "client_api_endpoints", "weak_http_posture", "app_compromise"],
                 "impact": 3,
                 "effort": 2,
-                "confidence": min(88, 40 + signals["exposed_endpoints"] + (signals["weak_http"] * 6)),
+                "confidence": self._cap_confidence(38 + min(12, signals["exposed_endpoints"]) + (signals["weak_http"] * 4)),
                 "reason": "Large endpoint surface with weak transport/header hygiene.",
+                "assessment_only": True,
             })
 
         if not paths:
@@ -127,8 +135,9 @@ class Module(Auxiliary):
                 "chain": [target, "recon", "manual_validation"],
                 "impact": 2,
                 "effort": 3,
-                "confidence": 35,
+                "confidence": 30,
                 "reason": "Insufficient correlated signals for strong automated chaining.",
+                "assessment_only": True,
             })
         return paths
 
@@ -205,7 +214,8 @@ class Module(Auxiliary):
         nodes.append({
             "id": summary_id,
             "label": f"Attack paths summary ({data.get('risk_score', 0)})",
-            "group": "risk",
+            "group": "generic",
+            "confidence": 45,
             "icon": "📌",
             "custom_info": summary_info,
         })
@@ -227,10 +237,13 @@ class Module(Auxiliary):
                 f"Priority score: {p.get('priority_score', 0)}\n"
                 f"Chain: {' -> '.join([str(x) for x in p.get('chain', [])])}"
             )
+            conf = int(p.get("confidence", 0))
             nodes.append({
                 "id": nid,
                 "label": label[:90],
-                "group": "risk",
+                "group": "exposure",
+                "severity": "low",
+                "confidence": min(conf, self.MAX_AUTO_CONFIDENCE),
                 "icon": "🧭",
                 "custom_info": path_info,
             })

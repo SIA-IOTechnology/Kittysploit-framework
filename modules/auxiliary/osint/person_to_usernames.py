@@ -52,6 +52,8 @@ class Module(Auxiliary):
 
     def run(self):
         person_name = str(self.name).strip()
+        if person_name.casefold() == self.__info__["name"].casefold():
+            person_name = ""
         if not person_name and not str(self.first_name).strip() and not str(self.display_name).strip():
             print_warning("No person name provided; skipping username generation")
             return {
@@ -115,8 +117,9 @@ class Module(Auxiliary):
             nodes.append({
                 "id": nid,
                 "label": label,
-                "group": "hostname",
+                "group": "username_suggestion",
                 "icon": "👤",
+                "custom_info": "Generated username suggestion. No account was verified.",
             })
             edges.append({
                 "from": person,

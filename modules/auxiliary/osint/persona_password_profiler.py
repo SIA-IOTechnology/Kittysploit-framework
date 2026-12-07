@@ -252,20 +252,29 @@ class Module(Auxiliary, Http_client):
             label_parts.append(summary["full_name"])
         if summary.get("company_name"):
             label_parts.append(summary["company_name"])
+        group = "generic"
+        if data.get("target_type") == "company" or (summary.get("company_name") and not summary.get("full_name")):
+            group = "organization"
+        elif summary.get("full_name"):
+            group = "person"
         root_id = f"persona_{target}"
         nodes.append({
             "id": root_id,
             "label": " / ".join(label_parts) or target,
-            "group": "person",
+            "group": group,
             "icon": "👤",
         })
-        for i, row in enumerate(data.get("passwords", [])[:12]):
-            nid = f"pwd_{i}"
+        count = data.get("password_count", len(data.get("passwords", [])))
+        if count:
+            nid = f"password_suggestions_{target}"
             nodes.append({
                 "id": nid,
-                "label": f"{row.get('password')} ({row.get('score')})",
-                "group": "signal",
-                "icon": "🔑",
+                "label": f"{count} password suggestions",
+                "group": "password_suggestion",
+                "custom_info": (
+                    "Source: Persona Password Profiler\n"
+                    "Generated suggestions only. None were tested or verified."
+                ),
             })
-            edges.append({"from": root_id, "to": nid, "label": row.get("rationale", "guess")})
+            edges.append({"from": root_id, "to": nid, "label": "generated suggestions"})
         return nodes, edges

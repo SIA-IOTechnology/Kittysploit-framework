@@ -29,6 +29,8 @@ class Module(Auxiliary, Http_client):
     PEM_RX = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----", re.I)
     SERVICE_ACCOUNT_RX = re.compile(r'["\']type["\']\s*:\s*["\']service_account["\']', re.I)
     HASH_RX = re.compile(r"\b[a-fA-F0-9]{32,64}\b")
+    NOISE_KINDS = frozenset({"email_hint", "hash_hint"})
+    GRAPH_MIN_SCORE = 7
 
     def _to_int(self, value, default_value):
         try:
@@ -49,12 +51,40 @@ class Module(Auxiliary, Http_client):
         elif kind == "secret_kv":
             score += 4
         elif kind == "email_hint":
-            score += 2
-        if len(value) >= 24:
+            score += 1
+        elif kind == "hash_hint":
+            score += 0
+        if len(value) >= 24 and kind not in self.NOISE_KINDS:
             score += 1
         if self.target and str(self.target).lower() in str(finding.get("context", "")).lower():
-            score += 2
+            if kind not in self.NOISE_KINDS:
+                score += 2
+        if kind == "email_hint":
+            return min(3, score)
+        if kind == "hash_hint":
+            return min(2, score)
         return min(10, score)
+
+    def _target_domain(self):
+        raw = str(self.target or "").strip().lower()
+        raw = re.sub(r"^https?://", "", raw)
+        raw = raw.split("/", 1)[0].strip(".")
+        if "@" in raw:
+            raw = raw.split("@", 1)[1]
+        return raw if "." in raw else ""
+
+    def _email_relevant(self, email: str) -> bool:
+        domain = self._target_domain()
+        if not domain:
+            return False
+        local = str(email or "").strip().lower()
+        return local.endswith("@" + domain) or local.endswith("." + domain)
+
+    def _hash_plausible(self, digest: str) -> bool:
+        token = str(digest or "").strip()
+        if len(token) not in (32, 40, 64):
+            return False
+        return len(set(token.lower())) >= 8
 
     def _extract_candidates(self, text, source_url):
         findings = []
@@ -89,6 +119,8 @@ class Module(Auxiliary, Http_client):
                 "source": source_url,
             })
         for email in self.EMAIL_RX.findall(text):
+            if not self._email_relevant(email):
+                continue
             findings.append({
                 "kind": "email_hint",
                 "value": email,
@@ -96,6 +128,8 @@ class Module(Auxiliary, Http_client):
                 "source": source_url,
             })
         for h in self.HASH_RX.findall(text):
+            if not self._hash_plausible(h):
+                continue
             findings.append({
                 "kind": "hash_hint",
                 "value": h[:10] + "***",
@@ -186,9 +220,13 @@ class Module(Auxiliary, Http_client):
                 f["source_count"] = ref_count
 
         all_findings.sort(key=lambda x: int(x.get("score", 0)), reverse=True)
-        selected = all_findings[:max_findings]
-        high = [x for x in selected if int(x.get("score", 0)) >= 7]
-        risk_score = min(10, len(high) + (2 if len(selected) >= 40 else 0))
+        actionable = [
+            x for x in all_findings
+            if x.get("kind") not in self.NOISE_KINDS
+        ]
+        selected = actionable[:max_findings]
+        high = [x for x in selected if int(x.get("score", 0)) >= self.GRAPH_MIN_SCORE]
+        risk_score = min(10, len(high) + (1 if len(high) >= 3 else 0))
         risk_level = "LOW" if risk_score <= 2 else ("MEDIUM" if risk_score <= 5 else "HIGH")
 
         data = {
@@ -221,13 +259,23 @@ class Module(Auxiliary, Http_client):
         root = data.get("target", self.target)
         nodes = []
         edges = []
-        for i, item in enumerate(data.get("findings", [])[:20]):
+        for i, item in enumerate(data.get("findings", [])):
+            score = int(item.get("score", 0))
+            if score < self.GRAPH_MIN_SCORE:
+                continue
+            if item.get("kind") in self.NOISE_KINDS:
+                continue
             nid = f"cred_{i}_{root}"
+            severity = "high" if score >= 9 else ("medium" if score >= 8 else "low")
             nodes.append({
                 "id": nid,
-                "label": f"{item.get('kind')} ({item.get('score')})",
-                "group": "finding",
+                "label": f"{item.get('kind')} ({score})",
+                "group": "credential",
+                "severity": severity,
+                "confidence": min(95, 55 + score * 4),
                 "icon": "🔑",
             })
             edges.append({"from": root, "to": nid, "label": item.get("source_count", 1)})
+            if len(nodes) >= 20:
+                break
         return nodes, edges

@@ -72,15 +72,6 @@ class Module(Auxiliary, Http_client):
         "/graphiql",
     )
 
-    OPENAPI_MARKERS = (
-        '"openapi"',
-        '"swagger"',
-        "swaggerui",
-        "openapi",
-        "paths",
-        "info",
-    )
-
     SENSITIVE_PATH_RX = re.compile(
         r"(admin|internal|debug|token|secret|password|upload|exec|shell|config|backup)",
         re.I,
@@ -93,12 +84,26 @@ class Module(Auxiliary, Http_client):
             return default_value
 
     def _looks_like_openapi(self, body: str, content_type: str) -> bool:
-        text = (body or "")[:12000].lower()
-        ctype = (content_type or "").lower()
-        if "json" in ctype or "yaml" in ctype or "html" in ctype:
-            hits = sum(1 for marker in self.OPENAPI_MARKERS if marker in text)
-            return hits >= 2
-        return False
+        try:
+            document = json.loads(body or "")
+        except ValueError:
+            document = None
+        if isinstance(document, dict):
+            version = document.get("openapi") or document.get("swagger")
+            return bool(
+                isinstance(version, str)
+                and re.fullmatch(r"[23]\.\d+(?:\.\d+)?", version)
+                and isinstance(document.get("info"), dict)
+                and isinstance(document.get("paths"), dict)
+            )
+        if "html" in (content_type or "").lower():
+            return False
+        header = (body or "")[:12000]
+        return all(re.search(pattern, header, re.M) for pattern in (
+            r"""^(?:openapi|swagger):\s*['"]?[23]\.\d+(?:\.\d+)?['"]?\s*(?:#.*)?$""",
+            r"^info:\s*(?:\{|$)",
+            r"^paths:\s*(?:\{|$)",
+        ))
 
     def _parse_openapi_summary(self, body: str) -> Dict[str, Any]:
         summary: Dict[str, Any] = {"title": "", "version": "", "paths": [], "sensitive_paths": []}
@@ -132,15 +137,7 @@ class Module(Auxiliary, Http_client):
             return {"url": url, "found": False, "status_code": None}
         body = resp.text or ""
         content_type = resp.headers.get("Content-Type", "")
-        found = False
-        if resp.status_code in (200, 401, 403):
-            if self._looks_like_openapi(body, content_type):
-                found = True
-            elif resp.status_code == 200 and any(
-                token in path.lower()
-                for token in ("swagger", "openapi", "api-docs", "redoc", "graphiql")
-            ):
-                found = True
+        found = resp.status_code == 200 and self._looks_like_openapi(body, content_type)
         row = {
             "url": final_url,
             "path": path,
@@ -150,6 +147,7 @@ class Module(Auxiliary, Http_client):
             "content_type": content_type,
         }
         if found and body:
+            row["evidence"] = "document"
             row["summary"] = self._parse_openapi_summary(body)
         return row
 

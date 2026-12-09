@@ -174,7 +174,13 @@ class Module(Auxiliary, Http_client):
         fp = data.get("http_fingerprint", {})
         if fp.get("fingerprint"):
             nid = f"httpfp_{hash(fp['fingerprint']) & 0xFFFFFFFF}"
-            nodes.append({"id": nid, "label": fp["fingerprint"][:100], "group": "technology", "icon": "🧬"})
+            nodes.append({
+                "id": nid,
+                "label": "HTTP response fingerprint",
+                "group": "fingerprint",
+                "icon": "🧬",
+                "custom_info": fp["fingerprint"],
+            })
             edges.append({"from": target, "to": nid, "label": "http_fp"})
 
         if fp.get("title"):
@@ -191,9 +197,9 @@ class Module(Auxiliary, Http_client):
             nodes.append({
                 "id": fid,
                 "label": f"favicon mmh3:{mmh3}",
-                "group": "technology",
+                "group": "fingerprint",
                 "icon": "🎯",
-                "custom_info": fav.get("url", ""),
+                "custom_info": f"Favicon hash (mmh3): {mmh3}\nSource: {fav.get('url') or target}",
             })
             edges.append({"from": target, "to": fid, "label": "favicon"})
 

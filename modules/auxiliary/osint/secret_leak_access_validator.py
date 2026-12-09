@@ -2,6 +2,7 @@ from kittysploit import *
 import json
 import re
 from urllib.parse import urlparse
+from lib.osint.js_secrets import filter_secret_candidate
 from lib.protocols.http.http_client import Http_client
 
 
@@ -18,6 +19,10 @@ class Module(Auxiliary, Http_client):
     active_validation = OptBool(False, "Enable active remote validation requests (safe read-only probes)", False)
     timeout = OptString("8", "HTTP timeout in seconds", required=False)
     output_file = OptString("", "Optional JSON output file", required=False)
+
+    REPORT_MIN_LIKELIHOOD = 65
+    GENERIC_SECRET_MIN_LIKELIHOOD = 78
+    GRAPH_MIN_LIKELIHOOD = 70
 
     SECRET_PATTERNS = [
         ("aws_access_key_id", re.compile(r"\b(AKIA[0-9A-Z]{16})\b")),
@@ -89,7 +94,13 @@ class Module(Auxiliary, Http_client):
             content = blob or ""
             for stype, pattern in self.SECRET_PATTERNS:
                 for m in pattern.findall(content):
-                    raw = m[0] if isinstance(m, tuple) else m
+                    if stype == "generic_secret" and isinstance(m, tuple) and len(m) >= 2:
+                        name, value = str(m[0]), str(m[1])
+                        if not filter_secret_candidate(name, value, f"blob:{bi}"):
+                            continue
+                        raw = value
+                    else:
+                        raw = m[0] if isinstance(m, tuple) else m
                     value = str(raw)
                     if len(value) < 8:
                         continue
@@ -116,10 +127,21 @@ class Module(Auxiliary, Http_client):
         if length >= 24:
             confidence += 10
         if stype == "generic_secret":
-            confidence -= 10
+            confidence -= 15
             notes.append("generic_pattern_no_provider_binding")
+        if stype == "google_api_key":
+            confidence -= 8
+            notes.append("client_side_google_key_requires_referrer_check")
         confidence = max(5, min(90, confidence))
         return {"mode": "passive", "access_likelihood": confidence, "notes": notes}
+
+    def _reportable(self, finding: dict) -> bool:
+        validation = finding.get("validation") or {}
+        likelihood = int(validation.get("access_likelihood", 0))
+        stype = finding.get("type")
+        if stype == "generic_secret":
+            return likelihood >= self.GENERIC_SECRET_MIN_LIKELIHOOD
+        return likelihood >= self.REPORT_MIN_LIKELIHOOD
 
     def _active_validate(self, finding, timeout_seconds):
         # Guardrail: no mutating requests, no credential replay toward target infra.
@@ -149,18 +171,21 @@ class Module(Auxiliary, Http_client):
                 item["active_validation"] = self._active_validate(item, timeout_seconds)
             validated.append(item)
 
+        reportable = [v for v in validated if self._reportable(v)]
         risk_score = 0
-        for v in validated:
-            risk_score += int(v.get("validation", {}).get("access_likelihood", 0) / 20)
+        for v in reportable:
+            risk_score += int(v.get("validation", {}).get("access_likelihood", 0) / 25)
         risk_score = min(10, risk_score)
-        risk_level = "LOW" if risk_score <= 3 else ("MEDIUM" if risk_score <= 6 else "HIGH")
+        risk_level = "LOW" if risk_score <= 2 else ("MEDIUM" if risk_score <= 5 else "HIGH")
 
         result = {
             "target": self.target,
             "count": len(validated),
+            "count_reportable": len(reportable),
             "risk_score": risk_score,
             "risk_level": risk_level,
-            "findings": validated,
+            "findings": reportable,
+            "raw_candidates": len(validated),
             "guardrails": [
                 "No mutating API call is performed automatically.",
                 "Active validation remains best-effort and provider-safe.",
@@ -182,9 +207,25 @@ class Module(Auxiliary, Http_client):
             return [], []
         target = data.get("target") or "secrets"
         nodes, edges = [], []
-        for i, f in enumerate(data.get("findings", [])[:30]):
+        for i, f in enumerate(data.get("findings", [])):
+            likelihood = int(f.get("validation", {}).get("access_likelihood", 0))
+            if likelihood < self.GRAPH_MIN_LIKELIHOOD:
+                continue
+            stype = f.get("type")
+            if stype == "generic_secret" and likelihood < self.GENERIC_SECRET_MIN_LIKELIHOOD:
+                continue
             nid = f"sec_{i}"
-            label = f"{f.get('type')} ({f.get('validation', {}).get('access_likelihood', 0)})"
-            nodes.append({"id": nid, "label": label, "group": "risk", "icon": "🔐"})
+            severity = "high" if likelihood >= 85 else ("medium" if likelihood >= 75 else "low")
+            label = f"{stype} ({likelihood})"
+            nodes.append({
+                "id": nid,
+                "label": label,
+                "group": "secret",
+                "severity": severity,
+                "confidence": likelihood,
+                "icon": "🔐",
+            })
             edges.append({"from": target, "to": nid, "label": "secret"})
+            if len(nodes) >= 15:
+                break
         return nodes, edges

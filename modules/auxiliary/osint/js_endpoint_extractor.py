@@ -44,8 +44,15 @@ class Module(Auxiliary, Http_client):
     NOISE_DOMAIN_MARKERS = (
         "googletagmanager.com", "google-analytics.com", "doubleclick.net",
         "gstatic.com", "cloudflare.com", "cdn.", "fonts.googleapis.com",
-        "fonts.gstatic.com", "facebook.net", "intercom.io",
+        "fonts.gstatic.com", "facebook.net", "intercom.io", "hotjar.com",
+        "sentry.io", "segment.io", "stripe.com", "paypal.com",
     )
+    NOISE_ENDPOINT_MARKERS = (
+        "/_next/static/", "/static/chunks/", "/webpack/", "node_modules",
+        ".chunk.js", "/gtag/", "/gtm.js", "/analytics", "/telemetry",
+        "/mixpanel", "recaptcha", "/cdn-cgi/", "/favicon",
+    )
+    STRONG_KEY_NAMES = frozenset({"bearer", "api_key", "client_secret", "secret_key", "token"})
 
     def _to_int(self, value, default_value):
         try:
@@ -91,6 +98,28 @@ class Module(Auxiliary, Http_client):
     def _is_noise_domain(self, domain):
         d = (domain or "").lower()
         return any(m in d for m in self.NOISE_DOMAIN_MARKERS)
+
+    def _is_noise_endpoint(self, endpoint):
+        low = (endpoint or "").lower()
+        if any(m in low for m in self.NOISE_ENDPOINT_MARKERS):
+            return True
+        if low.endswith((".png", ".jpg", ".svg", ".woff", ".woff2", ".css", ".map")):
+            return True
+        return False
+
+    def _strong_key_hints(self, hints):
+        strong = []
+        for row in hints or []:
+            if not isinstance(row, dict):
+                continue
+            name = str(row.get("name") or "").lower()
+            value = str(row.get("value") or "")
+            if name in self.STRONG_KEY_NAMES:
+                strong.append(row)
+                continue
+            if value.startswith(("eyJ", "AKIA", "sk_live_", "ghp_")):
+                strong.append(row)
+        return strong
 
     def _fetch(self, url, timeout_seconds):
         parsed = urlparse(url)
@@ -164,7 +193,7 @@ class Module(Auxiliary, Http_client):
 
             for e in self.ENDPOINT_RX.findall(body):
                 normalized = self._normalize_endpoint(e, final_url)
-                if not normalized:
+                if not normalized or self._is_noise_endpoint(normalized):
                     continue
                 endpoints.add(normalized)
 
@@ -188,30 +217,30 @@ class Module(Auxiliary, Http_client):
         interesting_endpoints = [e for e in all_endpoints if self._is_interesting_endpoint(e)]
         # Reduce noise: prefer semantically interesting endpoints first.
         if interesting_endpoints:
-            selected_endpoints = interesting_endpoints[:160]
+            selected_endpoints = interesting_endpoints[:80]
         else:
-            selected_endpoints = all_endpoints[:120]
+            selected_endpoints = all_endpoints[:40]
+
+        strong_keys = self._strong_key_hints(keys)
 
         findings = {
             "endpoints": selected_endpoints,
-            "external_domains": external_domains[:200],
-            "key_hints": keys[:100],
+            "external_domains": external_domains[:60],
+            "key_hints": strong_keys[:40],
+            "key_hints_raw_count": len(keys),
         }
 
         risk_score = 0
         signals = []
-        if len(findings["endpoints"]) >= 20:
-            risk_score += 2
-            signals.append("many_client_exposed_endpoints")
-        elif len(findings["endpoints"]) >= 8:
+        if len(interesting_endpoints) >= 12:
             risk_score += 1
-            signals.append("multiple_client_exposed_endpoints")
-        if len(findings["external_domains"]) >= 8:
-            risk_score += 2
+            signals.append("many_interesting_api_endpoints")
+        if len(findings["external_domains"]) >= 15:
+            risk_score += 1
             signals.append("many_external_third_party_domains")
-        if len(findings["key_hints"]) > 0:
-            risk_score += 3
-            signals.append("possible_secret_literals_in_js")
+        if strong_keys:
+            risk_score += min(3, 1 + len(strong_keys) // 2)
+            signals.append("strong_secret_literals_in_js")
 
         risk_level = "LOW" if risk_score <= 2 else ("MEDIUM" if risk_score <= 4 else "HIGH")
 
@@ -282,11 +311,36 @@ class Module(Auxiliary, Http_client):
             return [], []
         target = data.get("target", self.target)
         nodes, edges = [], []
-        for i, e in enumerate(data.get("findings", {}).get("endpoints", [])[:15]):
+        endpoints = [
+            e for e in data.get("findings", {}).get("endpoints", [])
+            if self._is_interesting_endpoint(e) and not self._is_noise_endpoint(e)
+        ]
+        for i, e in enumerate(endpoints[:10]):
             nid = f"api_{i}_{target}"
-            nodes.append({"id": nid, "label": e[:60], "group": "hostname", "icon": "🧩"})
+            nodes.append({
+                "id": nid,
+                "label": e[:60],
+                "group": "endpoint",
+                "confidence": 55,
+                "icon": "🧩",
+            })
             edges.append({"from": target, "to": nid, "label": "endpoint"})
-        for i, d in enumerate(data.get("findings", {}).get("external_domains", [])[:12]):
+        for i, row in enumerate(data.get("findings", {}).get("key_hints", [])[:8]):
+            nid = f"jskey_{i}_{target}"
+            name = row.get("name") if isinstance(row, dict) else "secret"
+            nodes.append({
+                "id": nid,
+                "label": f"JS {name}",
+                "group": "secret",
+                "severity": "medium",
+                "confidence": 72,
+                "icon": "🔑",
+            })
+            edges.append({"from": target, "to": nid, "label": "js_secret_hint"})
+        ext_limit = 6
+        for i, d in enumerate(data.get("findings", {}).get("external_domains", [])[:ext_limit]):
+            if self._is_noise_domain(d):
+                continue
             nid = f"extdom_{i}_{target}"
             nodes.append({"id": nid, "label": d, "group": "domain", "icon": "🌍"})
             edges.append({"from": target, "to": nid, "label": "external"})

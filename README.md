@@ -10,6 +10,7 @@ KittySploit is an exploitation and post-exploitation framework: recon and scanni
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/RNskjwSW5W)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/kittysploitframework)
 [![GitHub stars](https://img.shields.io/github/stars/SIA-IOTechnology/Kittysploit-framework?style=social)](https://github.com/SIA-IOTechnology/Kittysploit-framework)
 
 **[Installation](#installation) · [Quick start](#quick-start) · [Full guide](USAGE.md) · [Website](https://kittysploit.com)**
@@ -190,12 +191,13 @@ Flow analysis, risk scoring, TLS/HTTP dissection, and investigation tooling on P
 | KittyCluster | [KittyCluster](https://github.com/SIA-IOTechnology/KittyCluster) | Remote fleet / cluster control |
 | KittyCollab | [KittyCollab](https://github.com/SIA-IOTechnology/KittyCollab) | Collaborative module editor |
 
-[Site and marketplace](https://kittysploit.com) · [Wiki](https://github.com/SIA-IOTechnology/Kittysploit-framework/wiki) · [KittySploit](https://buymeacoffee.com/kittysploitframework)
+[Site and marketplace](https://kittysploit.com) · [Wiki](https://github.com/SIA-IOTechnology/Kittysploit-framework/wiki) · [Buy Me a Coffee](https://buymeacoffee.com/kittysploitframework)
 
 ## Community
 
 - [Discord](https://discord.gg/RNskjwSW5W)
 - [Issues](https://github.com/SIA-IOTechnology/Kittysploit-framework/issues)
+- [Buy Me a Coffee](https://buymeacoffee.com/kittysploitframework)
 - [Liberapay](https://liberapay.com/KittySploit/donate)
 
 The project is still evolving — validate in a lab before production engagements.

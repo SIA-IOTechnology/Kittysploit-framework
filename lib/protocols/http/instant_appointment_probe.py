@@ -95,20 +95,28 @@ class InstantAppointment(BaseModule):
         response = self.http_request(method="GET", path=readme, allow_redirects=True)
         if response and int(response.status_code or 0) == 200:
             body = response.text or ""
-            lowered = body.lower()
-            if "instant appointment" in lowered or INSTANT_APPOINTMENT_SLUG in lowered:
-                return {
-                    "found": True,
-                    "version": Wordpress.wp_extract_version_from_readme(body) or None,
-                    "evidence": readme,
-                }
+            if Wordpress.wp_looks_like_frontend_shell(response, readme):
+                return {"found": False}
+            if Wordpress.wp_is_valid_plugin_readme(body):
+                lowered = body.lower()
+                if "instant appointment" in lowered or INSTANT_APPOINTMENT_SLUG in lowered:
+                    return {
+                        "found": True,
+                        "version": Wordpress.wp_extract_version_from_readme(body) or None,
+                        "evidence": readme,
+                    }
 
         main_php = Wordpress.wp_plugin_path(root, INSTANT_APPOINTMENT_SLUG, "instant-appointment.php")
         response = self.http_request(method="GET", path=main_php, allow_redirects=True)
         if response and int(response.status_code or 0) == 200:
-            body = (response.text or "").lower()
-            if INSTANT_APPOINTMENT_SLUG.replace("-", " ") in body or "instant appointment" in body:
-                return {"found": True, "version": None, "evidence": main_php}
+            if Wordpress.wp_looks_like_frontend_shell(response, main_php):
+                pass
+            else:
+                body = (response.text or "").lower()
+                if "<?php" in body and (
+                    INSTANT_APPOINTMENT_SLUG.replace("-", " ") in body or "instant appointment" in body
+                ):
+                    return {"found": True, "version": None, "evidence": main_php}
 
         ajax_path = self.instant_appointment_ajax_path(root)
         response = self.http_request(

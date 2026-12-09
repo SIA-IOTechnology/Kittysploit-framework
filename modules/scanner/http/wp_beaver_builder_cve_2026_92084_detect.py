@@ -45,11 +45,6 @@ class Module(Scanner, Http_client, Wordpress):
     def run(self):
         base = self.wp_normalize_base_path(self.path)
         version = self.wp_plugin_version(_PLUGIN, base) or ""
-        if not version:
-            readme = self.wp_plugin_path(base, _PLUGIN, "readme.txt")
-            response = self.http_request(method="GET", path=readme, allow_redirects=True)
-            if response and int(response.status_code or 0) == 200:
-                version = self.wp_extract_version_from_readme(response.text or "") or ""
         if version and self.wp_version_to_tuple(version) >= _PATCHED:
             return False
 
@@ -57,11 +52,21 @@ class Module(Scanner, Http_client, Wordpress):
         if not home:
             return False
         body = home.text or ""
-        if "fl-builder-content" not in body and _PLUGIN not in body.lower():
+        if "fl-builder-content" in body:
+            pass
+        elif _PLUGIN not in body.lower():
             main = self.wp_plugin_path(base, _PLUGIN, "fl-builder.php")
             check = self.http_request(method="GET", path=main, allow_redirects=True)
-            if not check or int(check.status_code or 0) != 200:
+            if (
+                not check
+                or int(check.status_code or 0) != 200
+                or self.wp_looks_like_frontend_shell(check, main)
+                or "<?php" not in (check.text or "").lower()
+            ):
                 return False
+
+        if not version and not self.wp_site_confirmed(base):
+            return False
 
         self.set_info(
             severity="critical",

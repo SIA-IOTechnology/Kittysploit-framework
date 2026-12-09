@@ -88,7 +88,9 @@ Examples:
     def __init__(self, framework, session, output_handler):
         super().__init__(framework, session, output_handler)
         self.parser = self._create_parser()
-        self._cloud_reports_url = "https://report.kittysploit.com"
+        from core.registry.urls import DEFAULT_REPORTS_URL
+
+        self._cloud_reports_url = DEFAULT_REPORTS_URL
         self.api_base_url = self._cloud_reports_url
         self.transport = CLOUD_TRANSPORT
         self.local_token = None

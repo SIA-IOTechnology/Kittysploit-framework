@@ -277,7 +277,38 @@ set scope_only true
 run
 ```
 
-Optional SaaS (when available): `tailnet kittynet configure --api-key <token>`.
+KittyNet / KittyRelay Cloud keys come from your **KittySploit platform account** (subscription), then `tailnet kittynet configure --api-key kn_live_…`.
+
+### KittyMesh (KittyRelay listener)
+
+NAT-friendly operator listener over **kittyrelay** (self-host) or **KittyRelay Cloud** (KittySploit platform subscription, from ~€2/mo lab tier).
+
+```bash
+# Terminal A — rendezvous hub (no framework)
+kittyrelay --host 0.0.0.0 --port 9000
+
+# KittySploit
+use listeners/multi/kitty_mesh
+set relay_host 127.0.0.1
+set relay_port 9000
+run
+# Copy the printed ks1… token OOB
+
+use payloads/singles/cmd/unix/python_kitty_mesh
+set mesh_token ks1....
+generate
+
+doctor --only kittymesh
+```
+
+Set `use_saas true` on listener/payload when `tailnet kittynet configure` is done and KittyRelay Cloud is live.
+
+**KittyRelay Cloud (local stack dev):** run `python -m services.kittyrelay_cloud`; provision tenants via **KittySploit platform** API (`services/kittyrelay_cloud/PLATFORM.md`). CLI `manage create-tenant` only simulates platform for offline dev.
+
+```bash
+tailnet kittynet configure --api-key kn_live_…   # from platform account
+set use_saas true                                # on kitty_mesh listener
+```
 
 ### Payload generation
 
@@ -384,7 +415,7 @@ The marketplace distributes two kinds of artifacts:
 | Type | Examples | After install |
 |------|----------|---------------|
 | **Module** | exploits, auxiliary, scanners, payloads | `use exploits/<name>` then `run` |
-| **Extension** | UI tools (KittyProxy, KittyOsint, KittyCosmic, KittyMission, …) | `market launch <id>` or a generated launcher script |
+| **Extension** | UI tools (KittyProxy, KittyOsint, KittyCosmic, KittyCollab, KittyMission, …) | `market launch <id>` or a generated launcher script |
 
 ### Browse & search
 
@@ -535,10 +566,12 @@ collab_share_module
 collab_sync_module
 ```
 
-Standalone collab web server:
+KittyCollab web UI (marketplace extension):
 
 ```bash
-python3 kittycollab.py -H 0.0.0.0 -p 5005
+market install kittycollab    # or: market install ./apps/kittycollab
+python launch_kittycollab.py -H 0.0.0.0 -p 5005
+# or: market launch kittycollab
 ```
 
 ### Metasploit integration

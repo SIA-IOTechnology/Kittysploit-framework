@@ -44,6 +44,10 @@ DEFAULT_GITHUB_SOURCES: Dict[str, Dict[str, str]] = {
         "repo": "SIA-IOTechnology/KittyV8Debugger",
         "ref": "main",
     },
+    "kittycollab": {
+        "repo": "SIA-IOTechnology/KittyCollab",
+        "ref": "main",
+    },
 }
 
 _GITHUB_SPEC_RE = re.compile(

@@ -10,7 +10,7 @@ class Module(Scanner, Http_client):
 
     __info__ = {
         "name": "Azure Blob public object read detect",
-        "description": "Checks anonymous read access to a user-provided blob path (no exploitation).",
+        "description": "Checks anonymous read on a blob path only when the host/response looks like Azure Blob.",
         "author": ["KittySploit Team"],
         "severity": "medium",
         "modules": [
@@ -59,6 +59,26 @@ class Module(Scanner, Http_client):
         except Exception:
             return default_value
 
+    def _host_looks_like_azure_blob(self):
+        host = str(getattr(self, "target", "") or "").strip().lower()
+        if not host:
+            return False
+        return ".blob.core.windows.net" in host or ".dfs.core.windows.net" in host
+
+    def _response_looks_like_azure_blob(self, response):
+        if not response:
+            return False
+        headers = {str(k).lower(): str(v) for k, v in (response.headers or {}).items()}
+        if any(k.startswith("x-ms-") for k in headers):
+            return True
+        server = headers.get("server", "").lower()
+        if "windows-azure-blob" in server or "azure-storage" in server:
+            return True
+        body = (response.text or "").lower()
+        if "x-ms-error-code" in body or "enumerationresults" in body:
+            return True
+        return self._host_looks_like_azure_blob()
+
     def run(self):
         path = str(self.blob_path or "/index.html").strip()
         if not path.startswith("/"):
@@ -76,11 +96,19 @@ class Module(Scanner, Http_client):
             )
         if not r:
             return False
+        if r.status_code not in (200, 206):
+            return False
+        if not self._response_looks_like_azure_blob(r):
+            return False
         if r.status_code == 200:
             size = str((r.headers or {}).get("Content-Length", "unknown"))
-            self.set_info(severity="high", reason=f"Anonymous Azure blob read possible on {path} (content-length={size})")
+            self.set_info(
+                severity="high",
+                reason=f"Anonymous Azure blob read on {path} (content-length={size}, Blob surface confirmed)",
+            )
             return True
-        if r.status_code == 206:
-            self.set_info(severity="high", reason=f"Anonymous Azure blob ranged-read possible on {path}")
-            return True
-        return False
+        self.set_info(
+            severity="high",
+            reason=f"Anonymous Azure blob ranged-read on {path} (Blob surface confirmed)",
+        )
+        return True

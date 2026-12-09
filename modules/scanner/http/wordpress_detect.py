@@ -3,6 +3,7 @@
 
 from kittysploit import *
 from lib.protocols.http.http_client import Http_client
+from lib.protocols.http.wordpress import Wordpress
 import re
 
 
@@ -97,6 +98,8 @@ class Module(Scanner, Http_client):
         r = self.http_request(method="GET", path="/", allow_redirects=True)
         if not r:
             return False
+        if Wordpress.wp_looks_like_frontend_shell(r, "/"):
+            return False
 
         raw_home = r.text or ""
         body = raw_home.lower()
@@ -105,15 +108,17 @@ class Module(Scanner, Http_client):
         # Strong indicators on homepage.
         if re.search(r'<meta[^>]+name=["\']generator["\'][^>]+content=["\'][^"\']*wordpress', body, re.IGNORECASE):
             score += 4
-        if "/wp-content/themes/" in body or "/wp-content/plugins/" in body:
+        if Wordpress.wp_path_in_static_assets(raw_home):
+            score += 4
+        if "/wp-includes/" in body and "wp-includes/js" in body:
             score += 3
-        if "/wp-includes/" in body:
-            score += 3
-        if "/xmlrpc.php" in body:
+        if re.search(r'(?:src|href)=["\'][^"\']*/xmlrpc\.php', raw_home, re.IGNORECASE):
             score += 2
 
         # Weak indicator (can appear in unrelated text).
-        if "wordpress" in body or "wordpress" in headers:
+        if ("wordpress" in body and Wordpress.wp_path_in_static_assets(raw_home)) or (
+            "wordpress" in headers and "x-powered-by" in headers
+        ):
             score += 1
 
         # Validate wp-login page with stricter patterns.
@@ -121,8 +126,9 @@ class Module(Scanner, Http_client):
         if r2 and r2.status_code in [200, 301, 302, 403]:
             login_body = (r2.text or "").lower()
             location = (r2.headers.get("Location", "") or "").lower()
-
-            if (
+            if Wordpress.wp_looks_like_frontend_shell(r2, "/wp-login.php"):
+                pass
+            elif (
                 "wp-submit" in login_body
                 or "user_login" in login_body
                 or "id=\"loginform\"" in login_body

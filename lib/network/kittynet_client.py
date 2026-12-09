@@ -4,8 +4,9 @@
 """
 KittyNet engagement overlay (local cache + optional SaaS API).
 
-SaaS: set KITTYNET_API_KEY and optional KITTYNET_BASE_URL (default https://api.kittynet.io).
-Until credentials are configured, missions are stored under ~/.kittysploit/kittynet/.
+SaaS: API keys are issued by the KittySploit platform (billing / account).
+Set KITTYNET_API_KEY or tailnet kittynet configure; optional KITTYNET_BASE_URL
+(default https://api.kittynet.io). Local missions stay under ~/.kittysploit/kittynet/.
 """
 
 from __future__ import annotations

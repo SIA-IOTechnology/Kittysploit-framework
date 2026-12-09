@@ -109,4 +109,6 @@ data/loot/*
 demo/*
 dev/*
 data/kittycosmic/*
+data/kittyrelay_cloud/*.sqlite3
 kittyengage-server/*
+services/*

@@ -68,15 +68,8 @@ class Module(Scanner, Http_client, Wordpress):
     }
 
     def _namespaces_from_index(self) -> Set[str]:
-        response = self.http_request(
-            method="GET", path="/wp-json/", allow_redirects=True
-        )
-        if not response or int(getattr(response, "status_code", 0) or 0) != 200:
-            return set()
-        try:
-            payload = json.loads(response.text or "")
-        except json.JSONDecodeError:
-            return set()
+        response = self.http_request(method="GET", path="/wp-json/", allow_redirects=True)
+        payload = self.wp_parse_rest_index(response)
         if not isinstance(payload, dict):
             return set()
         namespaces = payload.get("namespaces") or []
@@ -96,6 +89,9 @@ class Module(Scanner, Http_client, Wordpress):
         return set(re.findall(r"/wp-content/plugins/([a-z0-9._-]+)/", text, re.I))
 
     def run(self):
+        if not self.wp_site_confirmed("/"):
+            return False
+
         found: Dict[str, str] = {}
 
         for slug in _COMMON_PLUGIN_SLUGS:
@@ -108,7 +104,12 @@ class Module(Scanner, Http_client, Wordpress):
                 method="GET", path=readme_path, allow_redirects=True
             )
             if response and int(getattr(response, "status_code", 0) or 0) == 200:
-                ver = self.wp_extract_version_from_readme(response.text or "")
+                text = response.text or ""
+                if self.wp_looks_like_frontend_shell(response, readme_path):
+                    continue
+                if not self.wp_is_valid_plugin_readme(text):
+                    continue
+                ver = self.wp_extract_version_from_readme(text)
                 found[slug] = ver or "present"
 
         for slug in self._slugs_from_plugins_dir_listing():

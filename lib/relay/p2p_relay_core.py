@@ -18,6 +18,7 @@ from typing import Callable, Deque, Dict, Optional, Tuple
 
 PROTOCOL_VERSION = "v1"
 PROTOCOL_VERSION_V2 = "v2"
+PROTOCOL_VERSION_V3 = "v3"
 MAGIC = "KSRL"
 ROLE_AGENT = "AGENT"
 ROLE_OPERATOR = "OPERATOR"
@@ -41,7 +42,7 @@ def build_handshake(role: str, token: str, version: str = PROTOCOL_VERSION_V2) -
     role = role.strip().upper()
     token = token.strip()
     version = (version or PROTOCOL_VERSION_V2).strip()
-    if version not in (PROTOCOL_VERSION, PROTOCOL_VERSION_V2):
+    if version not in (PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PROTOCOL_VERSION_V3):
         raise ValueError(f"Unsupported relay protocol version: {version}")
     if role not in (ROLE_AGENT, ROLE_OPERATOR):
         raise ValueError(f"Invalid relay role: {role}")
@@ -55,7 +56,7 @@ def parse_handshake(line: str) -> Tuple[str, str, str]:
     if len(parts) < 4 or parts[0] != MAGIC:
         raise ValueError(f"Invalid relay handshake: {line!r}")
     version = parts[1]
-    if version not in (PROTOCOL_VERSION, PROTOCOL_VERSION_V2):
+    if version not in (PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PROTOCOL_VERSION_V3):
         raise ValueError(f"Unsupported relay protocol version: {version}")
     role = parts[2].upper()
     token = ":".join(parts[3:])

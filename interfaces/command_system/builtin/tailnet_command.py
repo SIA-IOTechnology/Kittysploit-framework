@@ -49,7 +49,7 @@ Usage: {self.usage}
 
 Inspect Tailscale peers, filter by mission scope, push targets into the framework,
 and render a local HTML board. Live data needs the Tailscale CLI; use --demo otherwise.
-Optional KittyNet SaaS sync: tailnet kittynet configure --api-key <token>
+KittyNet / KittyRelay Cloud: API key from KittySploit platform account — tailnet kittynet configure --api-key kn_live_…
 
 Subcommands:
     status              Self peer, counts, suggested LHOST, active mission (default)

@@ -52,9 +52,11 @@ The desktop environment ties listeners, backdoor generator, sessions, and extens
   <img src="docs/screenshots/marketplace.png" alt="KittyCosmic desktop with Listener Manager and Backdoor Generator" width="100%">
 </p>
 
-### KittyCollab — edit and share modules live
+### [KittyCollab](https://github.com/SIA-IOTechnology/KittyCollab) — edit and share modules live
 
-**Repository:** [github.com/SIA-IOTechnology/Kittysploit-framework](https://github.com/SIA-IOTechnology/Kittysploit-framework) (built into the framework — `kittycollab.py`)
+**Repository:** [github.com/SIA-IOTechnology/KittyCollab](https://github.com/SIA-IOTechnology/KittyCollab)
+
+Install with `market install kittycollab`, then `market launch kittycollab` or `python launch_kittycollab.py`.
 
 Collaborative module editing and team workflows — browser auxiliary modules, shared sessions, and chat aligned with the framework tree.
 
@@ -186,8 +188,9 @@ Flow analysis, risk scoring, TLS/HTTP dissection, and investigation tooling on P
 | KittyOsint | [KittyOsint](https://github.com/SIA-IOTechnology/KittyOsint) | Visual OSINT graph |
 | KittyProtocol | [KittyProtocol](https://github.com/SIA-IOTechnology/KittyProtocol) | Protocol analysis |
 | KittyCluster | [KittyCluster](https://github.com/SIA-IOTechnology/KittyCluster) | Remote fleet / cluster control |
+| KittyCollab | [KittyCollab](https://github.com/SIA-IOTechnology/KittyCollab) | Collaborative module editor |
 
-[Site and marketplace](https://kittysploit.com) · [Wiki](https://github.com/SIA-IOTechnology/Kittysploit-framework/wiki)
+[Site and marketplace](https://kittysploit.com) · [Wiki](https://github.com/SIA-IOTechnology/Kittysploit-framework/wiki) · [KittySploit](https://buymeacoffee.com/kittysploitframework)
 
 ## Community
 

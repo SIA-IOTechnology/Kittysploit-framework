@@ -88,6 +88,7 @@ ALL_CATEGORIES = (
     "docker",
     "tor",
     "tailnet",
+    "kittymesh",
     "db",
     "assets",
     "permissions",
@@ -238,6 +239,7 @@ class Doctor:
             "docker": self._check_docker,
             "tor": self._check_tor,
             "tailnet": self._check_tailnet,
+            "kittymesh": self._check_kittymesh,
             "db": self._check_db,
             "assets": self._check_assets,
             "permissions": self._check_permissions,
@@ -456,6 +458,11 @@ class Doctor:
         from core.tailnet.doctor_checks import check_tailnet
 
         check_tailnet(self, report)
+
+    def _check_kittymesh(self, report: DoctorReport) -> None:
+        from core.relay.doctor_checks import check_kittymesh
+
+        check_kittymesh(self, report)
 
     def _check_db(self, report: DoctorReport) -> None:
         if not self.framework or not hasattr(self.framework, "db_manager"):

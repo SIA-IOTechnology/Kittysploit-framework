@@ -5,12 +5,15 @@
 
 from typing import Optional
 
-DEFAULT_REGISTRY_URL = "https://report.kittysploit.com"
-DEFAULT_REPORTS_URL = DEFAULT_REGISTRY_URL
+# Marketplace CLI (login, install, publish) — accounts and tokens are issued here.
+DEFAULT_REGISTRY_URL = "https://app.kittysploit.com"
+# Cloud Reports API (separate product; do not use for `market login`).
+DEFAULT_REPORTS_URL = "https://report.kittysploit.com"
 
+# Older installs pointed at report/registry hosts; marketplace auth now lives on app.
 _LEGACY_REGISTRY_URLS = frozenset({
-    "https://app.kittysploit.com",
-    "http://app.kittysploit.com",
+    "https://report.kittysploit.com",
+    "http://report.kittysploit.com",
     "https://registry.kittysploit.com",
     "http://registry.kittysploit.com",
 })

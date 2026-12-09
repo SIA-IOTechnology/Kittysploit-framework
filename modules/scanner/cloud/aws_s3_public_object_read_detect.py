@@ -10,7 +10,7 @@ class Module(Scanner, Http_client):
 
     __info__ = {
         "name": "AWS S3 public object read detect",
-        "description": "Checks anonymous read access to a user-provided object path (no exploitation).",
+        "description": "Checks anonymous read on an object path only when the host/response looks like S3.",
         "author": ["KittySploit Team"],
         "severity": "medium",
         "modules": [
@@ -59,6 +59,34 @@ class Module(Scanner, Http_client):
         except Exception:
             return default_value
 
+    def _host_looks_like_s3(self):
+        host = str(getattr(self, "target", "") or "").strip().lower()
+        if not host:
+            return False
+        if host.endswith(".amazonaws.com") and (".s3." in host or host.startswith("s3.") or ".s3-" in host):
+            return True
+        if host.endswith(".s3.amazonaws.com"):
+            return True
+        return False
+
+    def _response_looks_like_s3(self, response):
+        if not response:
+            return False
+        headers = {str(k).lower(): str(v) for k, v in (response.headers or {}).items()}
+        if headers.get("x-amz-request-id") or headers.get("x-amz-id-2") or headers.get("x-amz-version-id"):
+            return True
+        server = headers.get("server", "").lower()
+        if "amazons3" in server or server == "amazon s3":
+            return True
+        body = response.text or ""
+        if "ListBucketResult" in body:
+            return True
+        if "NoSuchKey" in body or "InvalidBucketName" in body or "NoSuchBucket" in body:
+            return True
+        if "AccessDenied" in body and ("RequestId" in body or "HostId" in body):
+            return True
+        return self._host_looks_like_s3()
+
     def run(self):
         path = str(self.object_path or "/index.html").strip()
         if not path.startswith("/"):
@@ -76,11 +104,19 @@ class Module(Scanner, Http_client):
             )
         if not r:
             return False
+        if r.status_code not in (200, 206):
+            return False
+        if not self._response_looks_like_s3(r):
+            return False
         if r.status_code == 200:
             size = str((r.headers or {}).get("Content-Length", "unknown"))
-            self.set_info(severity="high", reason=f"Anonymous S3 object read possible on {path} (content-length={size})")
+            self.set_info(
+                severity="high",
+                reason=f"Anonymous S3 object read on {path} (content-length={size}, S3 surface confirmed)",
+            )
             return True
-        if r.status_code == 206:
-            self.set_info(severity="high", reason=f"Anonymous S3 object ranged-read possible on {path}")
-            return True
-        return False
+        self.set_info(
+            severity="high",
+            reason=f"Anonymous S3 object ranged-read on {path} (S3 surface confirmed)",
+        )
+        return True

@@ -8,22 +8,27 @@ import re
 from typing import Optional, Tuple
 
 from core.framework.base_module import BaseModule
+from lib.protocols.http.wordpress import Wordpress
 
 
 class Wp_authorizer(BaseModule):
     """Open registration with attacker-supplied role."""
 
     def authorizer_detected(self) -> Tuple[bool, str]:
-        for path in ("/", "/wp-content/plugins/authorizer/readme.txt"):
-            resp = self.http_request("GET", path, timeout=12)
-            if resp and "authorizer" in (resp.text or "").lower():
-                version = ""
-                if "readme" in path:
-                    match = re.search(r"Stable tag:\s*([\w.\-]+)", resp.text or "", re.I)
-                    if match:
-                        version = match.group(1)
-                return True, version
-        return False, ""
+        readme_path = "/wp-content/plugins/authorizer/readme.txt"
+        resp = self.http_request("GET", readme_path, timeout=12, allow_redirects=True)
+        if not resp or int(resp.status_code or 0) != 200:
+            return False, ""
+        text = resp.text or ""
+        if Wordpress.wp_looks_like_frontend_shell(resp, readme_path):
+            return False, ""
+        if not Wordpress.wp_is_valid_plugin_readme(text):
+            return False, ""
+        if "authorizer" not in text.lower():
+            return False, ""
+        match = re.search(r"Stable tag:\s*([\w.\-]+)", text, re.I)
+        version = match.group(1) if match else ""
+        return True, version
 
     def authorizer_register(
         self,

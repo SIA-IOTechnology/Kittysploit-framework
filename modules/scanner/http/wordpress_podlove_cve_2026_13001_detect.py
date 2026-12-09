@@ -68,6 +68,10 @@ class Module(Scanner, Http_client, Wordpress, Podlove):
             if not response or int(response.status_code or 0) != 200:
                 continue
             body = response.text or ""
+            if self.wp_looks_like_frontend_shell(response, readme_path):
+                continue
+            if not self.wp_is_valid_plugin_readme(body):
+                continue
             if "podlove" not in body.lower():
                 continue
             version = self.wp_extract_version_from_readme(body) or ""

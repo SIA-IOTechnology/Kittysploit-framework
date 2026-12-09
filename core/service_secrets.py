@@ -13,6 +13,8 @@ from core.models.models import ServiceSecret
 _DB_SESSION_KEY = "default"
 SERVICE_VULNERS = "vulners"
 SERVICE_KITTYENGAGE = "kittyengage"
+SERVICE_KITTYSPROXY_COLLAB = "kittysproxy-collab"
+SERVICE_KITTYPROXY_SIDECHANNEL = "kittyproxy-sidechannel"
 
 
 class ServiceSecretStore:

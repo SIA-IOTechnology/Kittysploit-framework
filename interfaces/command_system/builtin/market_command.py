@@ -1358,6 +1358,7 @@ Examples:
                     if token:
                         self.token = token
                         self._save_account_config(token, user.get('email'), user.get('username'), expires_at)
+                        self._sync_framework_cloud_credentials(result, token)
                         print_success("Login successful!")
                         print_info(f"Welcome, {user.get('username', 'N/A')}!")
                         if expires_at:
@@ -1373,7 +1374,12 @@ Examples:
             elif response.status_code == 401:
                 error_data = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
                 error = error_data.get('error', 'Invalid credentials')
+                message = error_data.get('message', '')
                 print_error(f"Login failed: {error}")
+                if message:
+                    print_info(message)
+                print_info(f"Marketplace server: {self.registry_url}")
+                print_info("Run: market status  (site login uses the same registry host as the CLI)")
                 print_info("Forgot your password? Run: market forgot")
                 return False
             elif response.status_code == 403:
@@ -1502,6 +1508,28 @@ Examples:
             print_error(f"Error: {str(e)}")
             return False
     
+    def _sync_framework_cloud_credentials(self, login_payload: dict, bearer_token: str) -> None:
+        """Persist KittyProxy collab/sidechannel keys returned after market login."""
+        try:
+            from core.accounts.cloud_credentials import sync_after_market_login
+
+            summary = sync_after_market_login(
+                self.framework,
+                login_payload or {},
+                registry_url=self.registry_url,
+                bearer_token=str(bearer_token or "").strip(),
+            )
+            registered = summary.get("registered") or []
+            if registered:
+                labels = ", ".join(str(x) for x in registered)
+                print_info(
+                    f"Cloud product API key(s) saved (encrypted + config.toml [KITTYPROXY]): {labels}"
+                )
+        except RuntimeError as exc:
+            print_warning(f"Cloud credentials not saved — unlock encryption first: {exc}")
+        except Exception:
+            pass
+
     def _save_account_config(self, token: str = None, email: str = None, username: str = None, expires_at: str = None, api_key: str = None):
         """Save account configuration"""
         try:

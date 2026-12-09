@@ -63,6 +63,94 @@ class Wordpress(BaseModule):
             current = current + (0,)
         return low_p[:3] <= current[:3] <= high_p[:3]
 
+    @staticmethod
+    def wp_is_valid_plugin_readme(text: str) -> bool:
+        """True for WordPress.org-style readme.txt, not an HTML SPA shell."""
+        raw = text or ""
+        if len(raw.strip()) < 40:
+            return False
+        lower = raw[:800].lower()
+        if "<!doctype html" in lower or "<html" in lower:
+            return False
+        if re.search(r"^===\s*.+\s*===\s*$", raw, flags=re.MULTILINE):
+            return True
+        if re.search(r"^Stable tag:\s*\S+", raw, flags=re.IGNORECASE | re.MULTILINE):
+            return True
+        if re.search(r"^Plugin (Name|URI):", raw, flags=re.IGNORECASE | re.MULTILINE):
+            return True
+        return False
+
+    @staticmethod
+    def wp_path_in_static_assets(body: str) -> bool:
+        """WP paths referenced as script/stylesheet assets (not canonical URL echo)."""
+        if not body:
+            return False
+        patterns = (
+            r'(?:src|href)=["\'][^"\']*/wp-content/(?:themes|plugins|uploads)/[^"\']+["\']',
+            r'(?:src|href)=["\'][^"\']*/wp-includes/[^"\']+["\']',
+        )
+        return any(re.search(p, body, flags=re.IGNORECASE) for p in patterns)
+
+    @staticmethod
+    def wp_looks_like_frontend_shell(response, request_path: str = "") -> bool:
+        """
+        Detect SPAs that return the same HTML document for every path and echo
+        the requested path only in canonical / og:url / hreflang meta tags.
+        """
+        if not response:
+            return False
+        text = response.text or ""
+        lower = text.lower()
+        if not text.strip().startswith("<") and "<html" not in lower[:400]:
+            return False
+        shell_markers = (
+            'id="root"',
+            "type=\"module\"",
+            "/assets/index-",
+            "seo-fallback",
+        )
+        if not any(marker in lower for marker in shell_markers):
+            return False
+        norm_path = (request_path or "").split("?")[0].strip().lower()
+        if not norm_path:
+            return False
+        if norm_path not in lower:
+            return False
+        if not any(seg in norm_path for seg in ("/wp-content/", "/wp-json", "/wp-admin", "/wp-login")):
+            return False
+        if Wordpress.wp_path_in_static_assets(text):
+            return False
+        if re.search(r'<meta[^>]+generator[^>]+wordpress', text, flags=re.IGNORECASE):
+            return False
+        if "/wp-includes/" in lower and "wp-includes/js" in lower:
+            return False
+        if Wordpress.wp_is_valid_plugin_readme(text):
+            return False
+        return True
+
+    @staticmethod
+    def wp_parse_rest_index(response) -> Optional[Dict[str, Any]]:
+        """Parse a genuine WordPress /wp-json index payload (JSON with wp/v2)."""
+        if not response or int(getattr(response, "status_code", 0) or 0) != 200:
+            return None
+        content_type = str((getattr(response, "headers", None) or {}).get("Content-Type", "")).lower()
+        text = (getattr(response, "text", None) or "").lstrip()
+        if "html" in content_type or text.startswith("<"):
+            return None
+        try:
+            payload = response.json()
+        except Exception:
+            try:
+                payload = json.loads(text)
+            except Exception:
+                return None
+        if not isinstance(payload, dict):
+            return None
+        namespaces = payload.get("namespaces")
+        if not isinstance(namespaces, list) or "wp/v2" not in namespaces:
+            return None
+        return payload
+
     def wp_json_index_path(self, base_path: str = None) -> str:
         root = Wordpress.wp_normalize_base_path(
             base_path if base_path is not None else getattr(self, "path", "/")
@@ -79,16 +167,15 @@ class Wordpress(BaseModule):
             allow_redirects=True,
             timeout=float(getattr(self, "timeout", None) or 15),
         )
-        if not response or response.status_code != 200:
-            return False
-        try:
-            payload = response.json()
-        except Exception:
-            try:
-                payload = json.loads(response.text or "")
-            except Exception:
-                return False
-        if not isinstance(payload, dict):
+        payload = self.wp_parse_rest_index(
+            self.http_request(
+                method="GET",
+                path=self.wp_json_index_path(base_path),
+                allow_redirects=True,
+                timeout=float(getattr(self, "timeout", None) or 15),
+            )
+        )
+        if not payload:
             return False
         namespaces = payload.get("namespaces") or []
         return namespace in namespaces
@@ -108,7 +195,61 @@ class Wordpress(BaseModule):
         )
         if not response or response.status_code != 200:
             return ""
-        return self.wp_extract_version_from_readme(response.text or "") or ""
+        text = response.text or ""
+        if self.wp_looks_like_frontend_shell(response, path):
+            return ""
+        if not self.wp_is_valid_plugin_readme(text):
+            return ""
+        slug = (plugin_slug or "").strip().lower()
+        if slug and slug not in text.lower() and slug.replace("-", " ") not in text.lower():
+            return ""
+        return self.wp_extract_version_from_readme(text) or ""
+
+    def wp_site_confirmed(self, base_path: str = None) -> bool:
+        """Lightweight WordPress presence check (skips SPA shell false positives)."""
+        root = self.wp_normalize_base_path(
+            base_path if base_path is not None else getattr(self, "path", "/")
+        )
+        home_path = root if root != "/" else "/"
+        response = self.http_request(method="GET", path=home_path, allow_redirects=True)
+        if not response:
+            return False
+        if self.wp_looks_like_frontend_shell(response, home_path):
+            return False
+        body = (response.text or "").lower()
+        score = 0
+        if re.search(
+            r'<meta[^>]+name=["\']generator["\'][^>]+content=["\'][^"\']*wordpress',
+            body,
+            flags=re.IGNORECASE,
+        ):
+            score += 4
+        if self.wp_path_in_static_assets(response.text or ""):
+            score += 4
+        if "/wp-includes/" in body and "wp-includes/js" in body:
+            score += 3
+        if self.wp_parse_rest_index(
+            self.http_request(
+                method="GET",
+                path=self.wp_json_index_path(base_path),
+                allow_redirects=True,
+                timeout=float(getattr(self, "timeout", None) or 15),
+            )
+        ):
+            score += 4
+        login = self.http_request(method="GET", path=self.wp_path("/wp-login.php", base_path), allow_redirects=True)
+        if login and int(login.status_code or 0) in (200, 301, 302, 403):
+            login_body = (login.text or "").lower()
+            if self.wp_looks_like_frontend_shell(login, self.wp_path("/wp-login.php", base_path)):
+                pass
+            elif (
+                "wp-submit" in login_body
+                or "user_login" in login_body
+                or 'id="loginform"' in login_body
+                or "lost your password?" in login_body
+            ):
+                score += 4
+        return score >= 5
 
     def wp_path(self, suffix: str, base_path: str | None = None) -> str:
         root = self.wp_normalize_base_path(

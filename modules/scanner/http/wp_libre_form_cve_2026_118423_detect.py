@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from kittysploit import *
 from lib.protocols.http.http_client import Http_client
+from lib.protocols.http.wordpress import Wordpress
 
 
 class Module(Scanner, Http_client):
@@ -36,17 +37,17 @@ class Module(Scanner, Http_client):
     }
 
     def run(self):
-        for path in ("/", "/wp-content/plugins/wp-libre-form/readme.txt"):
-            r = self.http_request("GET", path, allow_redirects=True)
-            if not r or int(r.status_code or 0) != 200:
-                continue
+        path = "/wp-content/plugins/wp-libre-form/readme.txt"
+        r = self.http_request("GET", path, allow_redirects=True)
+        if r and int(r.status_code or 0) == 200:
             body = r.text or ""
-            if "wplf_submit" in body or "wp-libre-form" in body.lower():
-                self.set_info(
-                    severity="critical",
-                    cve="CVE-2026-118423",
-                    reason="WP Libre Form plugin surface present",
-                    confidence="medium",
-                )
-                return True
+            if not Wordpress.wp_looks_like_frontend_shell(r, path) and Wordpress.wp_is_valid_plugin_readme(body):
+                if "wp-libre-form" in body.lower() or "wplf" in body.lower():
+                    self.set_info(
+                        severity="critical",
+                        cve="CVE-2026-118423",
+                        reason="WP Libre Form plugin surface present",
+                        confidence="medium",
+                    )
+                    return True
         return False

@@ -523,6 +523,36 @@ class Framework:
                 self.pro_session_active = True
         except Exception:
             pass
+        self._refresh_cloud_product_credentials()
+
+    def _refresh_cloud_product_credentials(self) -> None:
+        """After unlock, sync KittyProxy collab/sidechannel keys if marketplace session exists."""
+        try:
+            import json
+            from pathlib import Path
+
+            from core.accounts.cloud_credentials import sync_after_market_login
+            from core.registry.urls import DEFAULT_REGISTRY_URL, normalize_registry_url
+
+            cfg_path = Path.home() / ".kittysploit" / "registry_config.json"
+            if not cfg_path.is_file():
+                return
+            with open(cfg_path, "r", encoding="utf-8") as handle:
+                cfg = json.load(handle)
+            token = str(cfg.get("token") or "").strip()
+            if not token:
+                return
+            registry_url = normalize_registry_url(
+                str(cfg.get("base_url") or DEFAULT_REGISTRY_URL)
+            )
+            sync_after_market_login(
+                self,
+                {},
+                registry_url=registry_url,
+                bearer_token=token,
+            )
+        except Exception:
+            pass
 
     def export_extension_launch_env(self) -> dict:
         """

@@ -4,9 +4,10 @@
 
 from kittysploit import *
 from lib.protocols.http.http_client import Http_client
+from lib.protocols.http.onlyoffice import Onlyoffice
 
 
-class Module(Scanner, Http_client):
+class Module(Scanner, Http_client, Onlyoffice):
     __info__ = {
         'name': 'ONLYOFFICE Login Panel - Detect',
         'description': 'ONLYOFFICE Community Server is a free open-source collaborative system developed to manage documents, projects, customer relationship and email correspondence.',
@@ -48,25 +49,21 @@ class Module(Scanner, Http_client):
                 ],
                 'consumes_capabilities': [],
                 'option_bindings': {},
-                'suggested_followups': ['auxiliary/scanner/http/login_page_detector'],
+                'suggested_followups': [
+                    'scanner/http/onlyoffice_cve_2026_142119_detect',
+                    'auxiliary/scanner/http/login_page_detector',
+                ],
             },
         },
     }
 
     def run(self):
-        markers = (
-            'ONLYOFFICE',
-            'title="ONLYOFFICE',
-            'content="ONLYOFFICE',
-            '/images/onlyoffice_logo/',
-            'alt="ONLYOFFICE',
-        )
         for path in ('/', '/auth.aspx'):
             r = self.http_request(method="GET", path=path, allow_redirects=True)
             if not r or r.status_code != 200:
                 continue
             body = (r.text or "")
-            if any(m in body for m in markers):
+            if self.is_onlyoffice_page(body):
                 self.set_info(
                     severity='info',
                     reason="ONLYOFFICE Login Panel detected",

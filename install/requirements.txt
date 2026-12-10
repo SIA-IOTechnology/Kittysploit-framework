@@ -81,4 +81,4 @@ qrcode>=7.4
 capstone>=5.0.0
 yara-python>=4.5.0
 playwright>=1.40.0
-jsonschema>=4.0.0
+jsonschema>=4.26.0

@@ -22,7 +22,7 @@ flask>=2.0.0
 waitress>=3.0.2
 flask-cors>=3.0.10
 flask-socketio>=5.3.0
-fastapi>=0.100.0
+fastapi>=0.162.5
 python-multipart>=0.0.6
 
 # Network and security

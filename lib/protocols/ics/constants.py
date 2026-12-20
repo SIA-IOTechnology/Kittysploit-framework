@@ -8,25 +8,38 @@ from __future__ import annotations
 ICS_TCP_PORTS: dict[int, str] = {
     502: "modbus-tcp",
     102: "s7comm",
+    1883: "mqtt",
+    9600: "fins",
+    5000: "slmp",
+    5007: "slmp",
     44818: "enip",
     20000: "dnp3",
     2404: "iec104",
     4840: "opcua",
+    8883: "mqtt-tls",
 }
 
 ICS_UDP_PORTS: dict[int, str] = {
+    502: "modbus-udp",
+    9600: "fins",
+    44818: "enip",
     47808: "bacnet",
 }
 
 ICS_PROTOCOL_PORTS: dict[str, int] = {
     "modbus-tcp": 502,
+    "modbus-udp": 502,
     "s7comm": 102,
+    "fins": 9600,
+    "slmp": 5007,
     "enip": 44818,
     "dnp3": 20000,
     "iec104": 2404,
     "iec61850": 102,
     "bacnet": 47808,
     "opcua": 4840,
+    "mqtt": 1883,
+    "mqtt-tls": 8883,
 }
 
 DEFAULT_ICS_BPF = " or ".join(

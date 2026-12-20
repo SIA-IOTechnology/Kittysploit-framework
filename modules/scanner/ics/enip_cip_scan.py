@@ -3,7 +3,7 @@
 
 from kittysploit import *
 from lib.protocols.ics.constants import ICS_PROTOCOL_PORTS
-from lib.protocols.ics.enip_client import scan_enip_cip
+from lib.protocols.ics.enip_client import browse_enip_tags, scan_enip_cip
 from lib.protocols.ics.ics_scanner_client import Ics_scanner_client
 
 
@@ -41,7 +41,11 @@ class Module(Scanner, Ics_scanner_client):
         'chain':         {'produces_capabilities': [{'capability': 'ot_assets', 'from_detail': ''}, {'capability': 'ssrf_primitive', 'from_detail': ''}],
          'consumes_capabilities': [],
          'option_bindings': {},
-         'suggested_followups': []},
+         'suggested_followups': [
+             'listeners/ics/enip_client',
+             'post/ics/enip/gather/tag_browser',
+             'post/ics/enip/gather/tag_enumeration',
+         ]},
     },
     }
 
@@ -62,6 +66,12 @@ class Module(Scanner, Ics_scanner_client):
         if result.session_registered:
             self.set_info(severity="medium", reason="CIP session registration accepted")
             print_success("CIP Register Session accepted")
+            browse = browse_enip_tags(host, self._port(), self._timeout(), max_tags=16)
+            tags = browse.get("tags") or []
+            if tags:
+                print_info(f"CIP browse sample ({browse.get('backend', 'native')}):")
+                for tag in tags[:8]:
+                    print_info(f"  {tag}")
             return True
         self.set_info(severity="info", reason=result.error or "CIP session not verified")
         print_info(result.error or "CIP session registration not verified")

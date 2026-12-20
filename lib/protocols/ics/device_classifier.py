@@ -59,6 +59,26 @@ def infer_device_role(protocol: str, *, to_server: bool, is_write: bool = False)
     if protocol == "iec104":
         return "iec104-client" if to_server else "iec104-server"
 
+    if protocol == "slmp":
+        if to_server and is_write:
+            return "slmp-client-write"
+        return "slmp-client" if to_server else "slmp-plc"
+
+    if protocol == "fins":
+        if to_server and is_write:
+            return "fins-client-write"
+        return "fins-client" if to_server else "fins-plc"
+
+    if protocol == "enip":
+        if to_server and is_write:
+            return "enip-client-write"
+        if to_server:
+            return "enip-client"
+        return "enip-device"
+
+    if protocol == "modbus-udp":
+        return "modbus-master" if to_server else "modbus-slave"
+
     if protocol in ICS_TCP_PORTS.values():
         return "client" if to_server else "server"
 
@@ -77,7 +97,7 @@ def infer_device_type(protocols: set[str], roles: set[str]) -> str:
         return "SCADA/HMI"
     if "s7comm" in proto and any("s7-client" in r for r in role):
         return "Engineering Workstation"
-    if "enip" in proto:
+    if "enip" in proto or "fins" in proto or "slmp" in proto:
         return "Industrial Controller"
     if "bacnet" in proto:
         return "Building Controller"

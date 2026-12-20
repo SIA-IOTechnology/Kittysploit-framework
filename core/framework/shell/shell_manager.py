@@ -65,6 +65,9 @@ WinRMShell = _lazy_import('.winrm_shell', 'WinRMShell')
 SMBShell = _lazy_import('.smb_shell', 'SMBShell')
 S7CommShell = _lazy_import('.s7comm_shell', 'S7CommShell')
 ModbusShell = _lazy_import('.modbus_shell', 'ModbusShell')
+EnipShell = _lazy_import('.enip_shell', 'EnipShell')
+FinsShell = _lazy_import('.fins_shell', 'FinsShell')
+SlmpShell = _lazy_import('.slmp_shell', 'SlmpShell')
 OpcUaShell = _lazy_import('.opcua_shell', 'OpcUaShell')
 BacnetShell = _lazy_import('.bacnet_shell', 'BacnetShell')
 Dnp3Shell = _lazy_import('.dnp3_shell', 'Dnp3Shell')
@@ -105,6 +108,9 @@ class ShellManager:
             'smb': SMBShell,
             's7comm': S7CommShell,
             'modbus': ModbusShell,
+            'enip': EnipShell,
+            'fins': FinsShell,
+            'slmp': SlmpShell,
             'opcua': OpcUaShell,
             'bacnet': BacnetShell,
             'dnp3': Dnp3Shell,
@@ -165,7 +171,7 @@ class ShellManager:
                     return None
             if shell_type == "javascript" and browser_server:
                 shell = shell_class(session_id, session_type, browser_server)
-            elif shell_type in ("ssh", "php", "mysql", "postgresql", "redis", "ldap", "mongodb", "elasticsearch", "mssql", "winrm", "smb", "s7comm", "modbus", "opcua", "bacnet", "dnp3", "iec104", "iec61850", "coap", "onvif", "upnp", "rtsp", "matter", "polling", "azure_run_command", "gcp_compute_ssh", "gcp_api", "kubernetes", "ble", "mqtt", "dns", "ftp", "aws_sqs", "aws_sqs_command", "aws_local_command", "android", "email", "quic", "http_cmd", "classic"):
+            elif shell_type in ("ssh", "php", "mysql", "postgresql", "redis", "ldap", "mongodb", "elasticsearch", "mssql", "winrm", "smb", "s7comm", "modbus", "enip", "fins", "slmp", "opcua", "bacnet", "dnp3", "iec104", "iec61850", "coap", "onvif", "upnp", "rtsp", "matter", "polling", "azure_run_command", "gcp_compute_ssh", "gcp_api", "kubernetes", "ble", "mqtt", "dns", "ftp", "aws_sqs", "aws_sqs_command", "aws_local_command", "android", "email", "quic", "http_cmd", "classic"):
                 # These shells need framework to get connection from listener
                 framework = kwargs.get('framework')
                 shell = shell_class(session_id, session_type, framework)
@@ -267,6 +273,12 @@ class ShellManager:
                         shell_type = 's7comm'
                     elif session_type == 'modbus':
                         shell_type = 'modbus'
+                    elif session_type == 'enip':
+                        shell_type = 'enip'
+                    elif session_type == 'fins':
+                        shell_type = 'fins'
+                    elif session_type == 'slmp':
+                        shell_type = 'slmp'
                     elif session_type == 'opcua':
                         shell_type = 'opcua'
                     elif session_type == 'bacnet':

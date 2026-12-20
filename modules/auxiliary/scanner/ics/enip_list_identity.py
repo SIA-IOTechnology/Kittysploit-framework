@@ -43,7 +43,11 @@ class Module(Auxiliary, Ics_scanner_client):
         'chain':         {'produces_capabilities': [{'capability': 'ot_assets', 'from_detail': ''}, {'capability': 'ssrf_primitive', 'from_detail': ''}],
          'consumes_capabilities': [],
          'option_bindings': {},
-         'suggested_followups': []},
+         'suggested_followups': [
+             'listeners/ics/enip_client',
+             'post/ics/enip/gather/tag_enumeration',
+             'scanner/ics/enip_cip_scan',
+         ]},
     },
     }
 

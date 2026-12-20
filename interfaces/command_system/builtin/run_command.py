@@ -842,6 +842,12 @@ Examples:
                 shell_type = "s7comm"
             elif session_type == "modbus":
                 shell_type = "modbus"
+            elif session_type == "enip":
+                shell_type = "enip"
+            elif session_type == "fins":
+                shell_type = "fins"
+            elif session_type == "slmp":
+                shell_type = "slmp"
             elif session_type == "opcua":
                 shell_type = "opcua"
             elif session_type == "bacnet":

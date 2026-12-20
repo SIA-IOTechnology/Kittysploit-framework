@@ -111,6 +111,11 @@ bloodhound = [
 dev = [
     "pytest>=7.0",
 ]
+# Deeper Rockwell Logix tag browse (optional, pure Python — all platforms):
+#   pip install -e ".[ics]"
+ics = [
+    "pycomm3>=1.2.14",
+]
 
 [project.scripts]
 kittysploit = "kittysploit.__main__:main"

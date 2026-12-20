@@ -376,6 +376,15 @@ Session Types:
             elif session and session.session_type and session.session_type.lower() == "modbus":
                 session_type = "modbus"
                 shell_type = "modbus"
+            elif session and session.session_type and session.session_type.lower() == "enip":
+                session_type = "enip"
+                shell_type = "enip"
+            elif session and session.session_type and session.session_type.lower() == "fins":
+                session_type = "fins"
+                shell_type = "fins"
+            elif session and session.session_type and session.session_type.lower() == "slmp":
+                session_type = "slmp"
+                shell_type = "slmp"
             elif session and session.session_type and session.session_type.lower() == "opcua":
                 session_type = "opcua"
                 shell_type = "opcua"

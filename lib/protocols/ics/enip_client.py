@@ -8,7 +8,21 @@ from __future__ import annotations
 import socket
 import struct
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+
+from lib.protocols.ics.cip import (
+    IDENTITY_ATTRIBUTES,
+    build_get_attribute_single,
+    build_get_instance_attribute_list_symbol,
+    build_read_tag_logix,
+    decode_read_tag_values,
+    extract_cip_from_enip_response,
+    pack_enip_send_rr,
+    parse_cip_reply,
+    parse_identity_attribute,
+    parse_symbol_names_from_browse,
+)
+from lib.protocols.ics.enip_pycomm3 import browse_tags_pycomm3
 
 
 LIST_IDENTITY = bytes.fromhex("6300000000000000000000000000000000000000000000")
@@ -150,6 +164,14 @@ class EnipCipClient:
         self._sock: Optional[socket.socket] = None
         self._session_handle = 0
 
+    @property
+    def connected(self) -> bool:
+        return self._sock is not None
+
+    @property
+    def session_active(self) -> bool:
+        return self.connected and self._session_handle != 0
+
     def connect(self) -> bool:
         self.close()
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -181,6 +203,97 @@ class EnipCipClient:
         self._session_handle = struct.unpack_from("<I", response, 4)[0]
         return self._session_handle != 0
 
+    def open_session(self) -> bool:
+        """Connect and register an ENIP session, keeping the socket open."""
+        if self.session_active:
+            return True
+        if not self.connect():
+            return False
+        if not self.register_session():
+            self.close()
+            return False
+        return True
+
+    def _recv_enip(self) -> bytes:
+        if not self._sock:
+            return b""
+        chunks: List[bytes] = []
+        try:
+            while True:
+                part = self._sock.recv(8192)
+                if not part:
+                    break
+                chunks.append(part)
+                if len(part) < 8192:
+                    break
+        except OSError:
+            pass
+        return b"".join(chunks)
+
+    def send_cip(self, cip_pdu: bytes) -> Optional[Any]:
+        """Send an unconnected CIP PDU inside SendRRData. Requires registered session."""
+        if not self.session_active:
+            return None
+        packet = pack_enip_send_rr(self._session_handle, cip_pdu)
+        try:
+            self._sock.sendall(packet)
+            raw = self._recv_enip()
+        except OSError:
+            return None
+        cip_raw = extract_cip_from_enip_response(raw)
+        return parse_cip_reply(cip_raw)
+
+    def get_identity_attributes(self) -> Dict[str, str]:
+        """Read CIP Identity object (class 0x01 instance 1) — multi-vendor."""
+        results: Dict[str, str] = {}
+        if not self.open_session():
+            return results
+        for attr_id, label in IDENTITY_ATTRIBUTES.items():
+            reply = self.send_cip(build_get_attribute_single(0x01, 1, attr_id))
+            if reply and reply.success:
+                results[label] = parse_identity_attribute(attr_id, reply.data)
+        return results
+
+    def read_tag_logix(self, tag_name: str, element_count: int = 1) -> Optional[Any]:
+        if not self.open_session():
+            return None
+        return self.send_cip(build_read_tag_logix(tag_name, element_count))
+
+    def browse_tags_native(self, max_tags: int = 48) -> List[str]:
+        """Rockwell symbol table browse via CIP service 0x55 (best-effort)."""
+        if not self.open_session():
+            return []
+        collected: List[str] = []
+        start = 1
+        remaining = max(1, int(max_tags))
+        while remaining > 0:
+            batch = min(remaining, 24)
+            reply = self.send_cip(build_get_instance_attribute_list_symbol(start, batch))
+            if not reply or not reply.success:
+                break
+            names = parse_symbol_names_from_browse(reply.data)
+            if not names:
+                break
+            for name in names:
+                if name not in collected:
+                    collected.append(name)
+            start += batch
+            remaining -= batch
+            if len(names) < batch:
+                break
+        return collected[:max_tags]
+
+    def browse_tags(self, max_tags: int = 64, use_pycomm3: bool = True) -> List[str]:
+        """Browse controller tags: native CIP first, optional pycomm3 fallback."""
+        tags = self.browse_tags_native(max_tags=max_tags)
+        if tags:
+            return tags
+        if use_pycomm3:
+            extra = browse_tags_pycomm3(self.host, self.timeout)
+            if extra:
+                return extra[:max_tags]
+        return []
+
     def scan_cip(self) -> EnipCipScanResult:
         result = EnipCipScanResult(host=self.host, port=self.port)
         devices = list_identity(self.host, self.port, self.timeout)
@@ -204,12 +317,48 @@ def scan_enip_cip(host: str, port: int = 44818, timeout: float = 5.0) -> EnipCip
     return EnipCipClient(host, port, timeout).scan_cip()
 
 
+def browse_enip_tags(
+    host: str,
+    port: int = 44818,
+    timeout: float = 5.0,
+    max_tags: int = 64,
+) -> Dict[str, Any]:
+    """Read-only CIP browse: identity attributes + tag/symbol names when supported."""
+    summary: Dict[str, Any] = {
+        "host": host,
+        "port": port,
+        "tags": [],
+        "identity": {},
+        "backend": "native",
+    }
+    client = EnipCipClient(host, port, timeout)
+    if not client.open_session():
+        devices = list_identity(host, port, timeout)
+        if devices:
+            dev = devices[0]
+            summary["identity"] = {
+                "vendor_name": dev.vendor_name,
+                "product_name": dev.product_name,
+                "revision": dev.revision,
+            }
+        client.close()
+        return summary
+
+    summary["identity"] = client.get_identity_attributes()
+    native = client.browse_tags_native(max_tags=max_tags)
+    if native:
+        summary["tags"] = native
+    else:
+        extra = browse_tags_pycomm3(host, timeout)
+        if extra:
+            summary["tags"] = extra[:max_tags]
+            summary["backend"] = "pycomm3"
+    if not summary["tags"] and summary["identity"].get("product_name"):
+        summary["tags"] = [str(summary["identity"]["product_name"])]
+    client.close()
+    return summary
+
+
 def enumerate_enip_tags(host: str, port: int = 44818, timeout: float = 5.0) -> List[str]:
-    """Best-effort tag hints — full CIP tag browse requires pycomm3 on Rockwell targets."""
-    result = scan_enip_cip(host, port, timeout)
-    tags: List[str] = []
-    if result.identity and result.identity.product_name:
-        tags.append(result.identity.product_name)
-    if result.cip_reachable:
-        tags.append("CIP/session-ready")
-    return tags
+    """Backward-compatible tag list for modules and shells."""
+    return list(browse_enip_tags(host, port, timeout).get("tags") or [])

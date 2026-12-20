@@ -15,24 +15,34 @@ ICS_SERVICE_PORTS: Dict[int, str] = {
     102: "s7comm",
     111: "sunrpc",
     502: "modbus-tcp",
+    1883: "mqtt",
+    9600: "fins",
+    5000: "slmp",
+    5007: "slmp",
     2404: "iec104",
     20000: "dnp3",
     44818: "enip",
     47808: "bacnet",
     4840: "opcua",
     8000: "qconn",
+    8883: "mqtt-tls",
 }
 
 ICS_PORT_PURDUE_LEVEL: Dict[int, int] = {
     102: 1,
     111: 1,
     502: 1,
+    1883: 2,
+    9600: 1,
+    5000: 1,
+    5007: 1,
     2404: 1,
     20000: 1,
     44818: 1,
     47808: 1,
     8000: 1,
     4840: 2,
+    8883: 2,
 }
 
 
@@ -70,7 +80,7 @@ def infer_device_type(protocols: Iterable[str] | None = None, port: int | None =
     names = {str(item).lower() for item in (protocols or [])}
     if port:
         names.add(ICS_SERVICE_PORTS.get(int(port), ""))
-    if names & {"s7comm", "modbus-tcp", "dnp3", "iec104", "iec61850", "mms", "enip", "bacnet"}:
+    if names & {"s7comm", "modbus-tcp", "dnp3", "iec104", "iec61850", "mms", "enip", "fins", "slmp", "bacnet"}:
         return "PLC/RTU"
     if names & {"opcua", "hmi", "wincc"}:
         return "SCADA/HMI"

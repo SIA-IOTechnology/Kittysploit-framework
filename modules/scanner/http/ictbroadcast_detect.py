@@ -48,7 +48,10 @@ class Module(Scanner, Http_client):
                 ],
                 'consumes_capabilities': [],
                 'option_bindings': {},
-                'suggested_followups': ['auxiliary/scanner/http/login_page_detector'],
+                'suggested_followups': [
+                    'scanner/http/ictbroadcast_cve_2026_73689_detect',
+                    'auxiliary/admin/http/ictbroadcast_cve_2026_73689_sqli_probe',
+                ],
             },
         },
         'references': ['https://www.ictbroadcast.com/'],

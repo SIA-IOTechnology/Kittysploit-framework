@@ -25,6 +25,9 @@ from lib.protocols.ics.device_classifier import (
     summarize_device,
 )
 from lib.protocols.ics.dnp3 import parse_dnp3
+from lib.protocols.ics.enip import parse_enip
+from lib.protocols.ics.fins import parse_fins
+from lib.protocols.ics.slmp import parse_slmp
 from lib.protocols.ics.iec104 import parse_iec104
 from lib.protocols.ics.modbus_tcp import parse_modbus_tcp
 from lib.protocols.ics.purdue import apply_purdue_levels, detect_purdue_violations
@@ -38,7 +41,7 @@ class Module(Auxiliary):
         "description": (
             "Passively discover OT/ICS assets by sniffing traffic with Scapy on a "
             "SPAN/TAP interface or by replaying a PCAP. Parses Modbus TCP, S7comm, "
-            "DNP3, BACnet/IP, and IEC 104; flags write paths and Purdue violations; "
+            "DNP3, BACnet/IP, IEC 104, and EtherNet/IP; flags write paths and Purdue violations; "
             "exports JSON and syncs the workspace. No packets are sent to the network."
         ),
         "author": ["KittySploit Team"],
@@ -53,6 +56,12 @@ class Module(Auxiliary):
             "dnp3",
             "bacnet",
             "iec104",
+            "enip",
+            "fins",
+            "slmp",
+            "mitsubishi",
+            "omron",
+            "cip",
             "purdue",
             "sniff",
             "discovery"],
@@ -262,7 +271,10 @@ class Module(Auxiliary):
                 print_warning(f"S7 program transfer | {src} -> {dst}")
 
             elif parsed.get("is_discovery"):
-                print_status(f"BACnet {parsed.get('bvlc_function_name')} | {src} -> {dst}")
+                if protocol_name == "enip":
+                    print_status(f"ENIP {parsed.get('command_name')} | {src} -> {dst}")
+                else:
+                    print_status(f"BACnet {parsed.get('bvlc_function_name')} | {src} -> {dst}")
 
             elif parsed.get("is_request") and to_server:
                 print_status(
@@ -338,6 +350,12 @@ class Module(Auxiliary):
                 parsed = parse_bacnet(payload)
             elif protocol_name == "iec104" and payload:
                 parsed = parse_iec104(payload)
+            elif protocol_name == "enip" and payload:
+                parsed = parse_enip(payload)
+            elif protocol_name == "fins" and payload:
+                parsed = parse_fins(payload)
+            elif protocol_name == "slmp" and payload:
+                parsed = parse_slmp(payload)
 
             if parsed:
                 handle_parsed_protocol(

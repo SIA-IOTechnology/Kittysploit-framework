@@ -12,6 +12,9 @@ from lib.protocols.ics.s7_client import S7Client
 from lib.protocols.ics.bacnet_client import BacnetClient
 from lib.protocols.ics.dnp3_client import Dnp3Client
 from lib.protocols.ics.iec104_client import Iec104Client
+from lib.protocols.ics.enip_client import EnipCipClient
+from lib.protocols.ics.fins_client import FinsClient
+from lib.protocols.ics.slmp_client import SlmpClient
 from lib.protocols.ics.iec61850_client import Iec61850Client, IEC61850_PORT
 
 
@@ -380,6 +383,184 @@ class Iec104SessionMixin(IcsSessionMixin):
 
     def open_iec104(self) -> Iec104Client:
         return self.get_iec104_client()
+
+
+class EnipSessionMixin(IcsSessionMixin):
+    """Retrieve EnipCipClient instances from an active EtherNet/IP session."""
+
+    def get_enip_connection_info(self) -> Dict[str, Any]:
+        session = self._resolve_session()
+        if session:
+            data = self._session_data(session)
+            return {
+                "host": data.get("host", ""),
+                "port": int(data.get("port") or 44818),
+                "timeout": float(data.get("timeout") or 5),
+            }
+        host = self._opt_value("target") or self._opt_value("rhost")
+        return {
+            "host": str(host or ""),
+            "port": int(self._opt_value("port") or self._opt_value("rport") or 44818),
+            "timeout": float(self._opt_value("timeout") or 5),
+        }
+
+    def get_enip_client(self) -> EnipCipClient:
+        session = self._resolve_session()
+        if session:
+            session_id = self._session_id(session)
+            registry_client = self._ics_registry().get(session_id)
+            if isinstance(registry_client, EnipCipClient) and registry_client.connected:
+                return registry_client
+
+            listener_client = self._client_from_listener(session, EnipCipClient)
+            if listener_client and listener_client.connected:
+                return listener_client
+
+            info = self.get_enip_connection_info()
+            if info.get("host"):
+                client = EnipCipClient(
+                    str(info["host"]),
+                    int(info["port"]),
+                    float(info["timeout"]),
+                )
+                if client.open_session():
+                    self._ics_registry()[session_id] = client
+                    return client
+
+        host = self._opt_value("target") or self._opt_value("rhost")
+        if host:
+            info = self.get_enip_connection_info()
+            client = EnipCipClient(str(info["host"]), int(info["port"]), float(info["timeout"]))
+            if client.open_session():
+                return client
+
+        raise RuntimeError("No EtherNet/IP session and no target/rhost configured.")
+
+    def open_enip(self) -> EnipCipClient:
+        return self.get_enip_client()
+
+
+class FinsSessionMixin(IcsSessionMixin):
+    """Retrieve FinsClient instances from an active Omron FINS session."""
+
+    def get_fins_connection_info(self) -> Dict[str, Any]:
+        session = self._resolve_session()
+        if session:
+            data = self._session_data(session)
+            return {
+                "host": data.get("host", ""),
+                "port": int(data.get("port") or 9600),
+                "timeout": float(data.get("timeout") or 5),
+                "transport": str(data.get("transport") or "auto"),
+                "dest_node": int(data.get("dest_node") or 1),
+                "source_node": int(data.get("source_node") or 2),
+            }
+        host = self._opt_value("target") or self._opt_value("rhost")
+        return {
+            "host": str(host or ""),
+            "port": int(self._opt_value("port") or self._opt_value("rport") or 9600),
+            "timeout": float(self._opt_value("timeout") or 5),
+            "transport": str(self._opt_value("transport") or "auto"),
+            "dest_node": int(self._opt_value("dest_node") or 0) or 1,
+            "source_node": int(self._opt_value("source_node") or 2),
+        }
+
+    def get_fins_client(self) -> FinsClient:
+        session = self._resolve_session()
+        if session:
+            session_id = self._session_id(session)
+            registry_client = self._ics_registry().get(session_id)
+            if isinstance(registry_client, FinsClient) and registry_client.connected:
+                return registry_client
+
+            listener_client = self._client_from_listener(session, FinsClient)
+            if listener_client and listener_client.connected:
+                return listener_client
+
+            info = self.get_fins_connection_info()
+            if info.get("host"):
+                dest = int(info.get("dest_node") or 0) or None
+                client = FinsClient(
+                    str(info["host"]),
+                    int(info["port"]),
+                    float(info["timeout"]),
+                    dest_node=dest,
+                    source_node=int(info.get("source_node") or 2),
+                    transport=str(info.get("transport") or "auto"),
+                )
+                if client.connect(str(info.get("transport") or "auto")):
+                    self._ics_registry()[session_id] = client
+                    return client
+
+        host = self._opt_value("target") or self._opt_value("rhost")
+        if host:
+            info = self.get_fins_connection_info()
+            client = FinsClient(
+                str(info["host"]),
+                int(info["port"]),
+                float(info["timeout"]),
+                dest_node=int(info.get("dest_node") or 0) or None,
+                source_node=int(info.get("source_node") or 2),
+                transport=str(info.get("transport") or "auto"),
+            )
+            if client.connect():
+                return client
+
+        raise RuntimeError("No FINS session and no target/rhost configured.")
+
+    def open_fins(self) -> FinsClient:
+        return self.get_fins_client()
+
+
+class SlmpSessionMixin(IcsSessionMixin):
+    """Retrieve SlmpClient instances from an active Mitsubishi SLMP session."""
+
+    def get_slmp_connection_info(self) -> Dict[str, Any]:
+        session = self._resolve_session()
+        if session:
+            data = self._session_data(session)
+            return {
+                "host": data.get("host", ""),
+                "port": int(data.get("port") or 5007),
+                "timeout": float(data.get("timeout") or 5),
+            }
+        host = self._opt_value("target") or self._opt_value("rhost")
+        return {
+            "host": str(host or ""),
+            "port": int(self._opt_value("port") or self._opt_value("rport") or 5007),
+            "timeout": float(self._opt_value("timeout") or 5),
+        }
+
+    def get_slmp_client(self) -> SlmpClient:
+        session = self._resolve_session()
+        if session:
+            session_id = self._session_id(session)
+            registry_client = self._ics_registry().get(session_id)
+            if isinstance(registry_client, SlmpClient) and registry_client.connected:
+                return registry_client
+
+            listener_client = self._client_from_listener(session, SlmpClient)
+            if listener_client and listener_client.connected:
+                return listener_client
+
+            info = self.get_slmp_connection_info()
+            if info.get("host"):
+                client = SlmpClient(str(info["host"]), int(info["port"]), float(info["timeout"]))
+                if client.connect():
+                    self._ics_registry()[session_id] = client
+                    return client
+
+        host = self._opt_value("target") or self._opt_value("rhost")
+        if host:
+            info = self.get_slmp_connection_info()
+            client = SlmpClient(str(info["host"]), int(info["port"]), float(info["timeout"]))
+            if client.connect():
+                return client
+
+        raise RuntimeError("No SLMP session and no target/rhost configured.")
+
+    def open_slmp(self) -> SlmpClient:
+        return self.get_slmp_client()
 
 
 class Iec61850SessionMixin(IcsSessionMixin):

@@ -1173,8 +1173,13 @@ class ModuleLoader:
         """Filesystem search: parse __info__ from source only (no import / no payload init)."""
         results = []
         discovered_modules = self.discover_modules()
+        type_filter = filters.normalized_type()
 
         for module_path, file_path in discovered_modules.items():
+            if type_filter:
+                inferred = infer_module_type_from_path(module_path)
+                if inferred != type_filter:
+                    continue
             try:
                 if str(file_path).startswith("library://"):
                     from core.workflows.module_bridge import (

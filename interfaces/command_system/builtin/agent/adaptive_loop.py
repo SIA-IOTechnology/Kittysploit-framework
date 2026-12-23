@@ -410,6 +410,18 @@ class AdaptiveLoopEngine:
         try:
             expanded = bool(getattr(state, "expanded_surface", False))
             catalog = self.services.module_catalog.discover_campaign_modules(expanded=expanded)
+            if isinstance(kb, dict):
+                fw = getattr(state, "framework", None) or getattr(self.services, "framework", None)
+                try:
+                    catalog = self.services.module_catalog.enrich_campaign_pool(
+                        catalog,
+                        framework=fw,
+                        kb=kb,
+                        tech_hints=kb.get("tech_hints") or [],
+                        expanded=expanded,
+                    )
+                except Exception:
+                    pass
             catalog = self._filter_catalog_for_target(state, catalog)[:48]
         except Exception:
             catalog = []

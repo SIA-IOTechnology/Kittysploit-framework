@@ -265,6 +265,8 @@ class CLI:
 
         if not self.quiet:
             self.handle_command("banner")
+
+        self.command_registry.preload_builtins_async()
         
         while True:
             try:

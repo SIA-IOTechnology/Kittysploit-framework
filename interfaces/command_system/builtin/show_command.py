@@ -14,14 +14,16 @@ from core.framework.option.option_display import (
 )
 import os
 import logging
-import ast
 from typing import Optional, List, Dict, Any
+
+from core.utils.module_static_metadata import extract_module_search_metadata
 
 class ShowCommand(BaseCommand):
     """Command to show module information"""
 
     # Width for all separator lines ("=" and "-") so they match
     SEP_WIDTH = 120
+    _warned_empty_module_db = False
 
     MODULE_TYPE_ALIASES = {
         "module": None,
@@ -50,6 +52,8 @@ class ShowCommand(BaseCommand):
         "docker_environments": "docker_environment",
         "backdoor": "backdoor",
         "backdoors": "backdoor",
+        "scanner": "scanner",
+        "scanners": "scanner",
         "analysis": "analysis",
         "browser_auxiliary": "browser_auxiliary",
         "browser_aux": "browser_auxiliary",
@@ -60,6 +64,7 @@ class ShowCommand(BaseCommand):
     MODULE_PATH_PREFIXES = [
         ("analysis/", "analysis"),
         ("exploits/", "exploit"),
+        ("scanner/", "scanner"),
         ("auxiliary/", "auxiliary"),
         ("payloads/", "payload"),
         ("post/", "post"),
@@ -87,7 +92,7 @@ class ShowCommand(BaseCommand):
     def usage(self) -> str:
         return (
             "show [options|advanced|info|modules|exploits|auxiliary|payloads|post|"
-            "analysis|listeners|encoders|transforms|docker|backdoors|"
+            "scanners|analysis|listeners|encoders|transforms|docker|backdoors|"
             "browser_auxiliary|browser_exploits|plugins]"
         )
     
@@ -103,6 +108,8 @@ class ShowCommand(BaseCommand):
             "payload",  # alias
             "post",
             "postmodules",  # alias
+            "scanner",
+            "scanners",
             "analysis",
             "listeners",
             "listener",  # alias
@@ -154,6 +161,7 @@ Arguments:
     auxiliary      Show auxiliary modules
     payloads       Show payload modules
     post           Show post-exploitation modules
+    scanner        Show scanner modules (alias: scanners)
     analysis             Show analysis modules
     browser_auxiliary    Show browser auxiliary modules
     browser_exploits     Show browser exploit modules
@@ -170,6 +178,7 @@ Examples:
     show advanced           # Show only advanced options
     show modules            # List all available modules
     show exploits           # List exploit modules
+    show scanners           # List scanner modules (scanner/*)
     show analysis           # List analysis modules
     show browser_auxiliary  # List browser auxiliary modules
     show browser_exploits   # List browser exploit modules
@@ -231,6 +240,8 @@ Examples:
                 self._show_modules_by_category("Payload", "payload")
             elif show_type in ("post", "postmodules"):
                 self._show_modules_by_category("Post-exploitation", "post")
+            elif show_type in ("scanner", "scanners"):
+                self._show_scanners()
             elif show_type == "analysis":
                 self._show_modules_by_category("Analysis", "analysis")
             elif show_type in ("listener", "listeners"):
@@ -259,8 +270,8 @@ Examples:
                 print_error(f"Unknown show type: {show_type}")
                 print_info(
                     "Use 'show options', 'show advanced', 'show info', 'show modules', "
-                    "'show analysis', 'show browser_auxiliary', 'show browser_exploits', "
-                    "'show listeners', 'show encoders', 'show transforms', "
+                    "'show scanners', 'show analysis', 'show browser_auxiliary', "
+                    "'show browser_exploits', 'show listeners', 'show encoders', 'show transforms', "
                     "'show nops', 'show workspaces', 'show plugins', or 'show backdoors'"
                 )
                 return False
@@ -568,6 +579,14 @@ Examples:
         heading = f"{label} modules ({len(modules)})"
         self._print_module_table(modules, heading, include_type=False)
 
+    def _show_scanners(self):
+        """List ``scanner/*`` modules (same index filter as ``search --type scanner``)."""
+        self._show_modules_by_category("Scanner", "scanner")
+        print_info(
+            "Large catalog — prefer: search <keyword> --type scanner "
+            "(e.g. --protocol http). Run scans via: scanner …"
+        )
+
     def _show_modules_by_path_prefix(
         self,
         label: str,
@@ -579,8 +598,10 @@ Examples:
         prefix = str(path_prefix or "").strip().strip("/") + "/"
         excludes = tuple(str(p).strip().strip("/") + "/" for p in (exclude_prefixes or ()))
         modules = []
+        loader = self.framework.module_loader
         try:
-            discovered_modules = self.framework.module_loader.discover_modules()
+            prefix_root = prefix.rstrip("/")
+            discovered_modules = loader.discover_modules_under_prefix(prefix_root)
         except Exception:
             discovered_modules = {}
 
@@ -590,37 +611,7 @@ Examples:
                 continue
             if any(normalized.startswith(ex) for ex in excludes):
                 continue
-            try:
-                if str(file_path).startswith("library://"):
-                    from core.workflows.module_bridge import (
-                        library_workflow_search_metadata,
-                        workflow_id_from_uri,
-                    )
-                    metadata = library_workflow_search_metadata(workflow_id_from_uri(file_path))
-                else:
-                    metadata = self._extract_module_metadata_from_source(file_path)
-                modules.append(
-                    {
-                        "path": module_path,
-                        "name": metadata.get("name") or module_path,
-                        "description": self._resolve_module_description(
-                            module_path,
-                            metadata.get("description", ""),
-                        ),
-                        "type": self._detect_module_type(module_path),
-                        "author": metadata.get("author", "Unknown"),
-                    }
-                )
-            except Exception:
-                modules.append(
-                    {
-                        "path": module_path,
-                        "name": module_path,
-                        "description": "No description",
-                        "type": self._detect_module_type(module_path),
-                        "author": "Unknown",
-                    }
-                )
+            modules.append(self._filesystem_module_record(module_path, file_path))
 
         modules.sort(key=lambda m: m.get("path", ""))
         if not modules:
@@ -686,11 +677,12 @@ Examples:
                             'type': module.get('type', ''),
                             'author': module.get('author', 'Unknown')
                         })
-                    # The DB can be stale during development. Merge filesystem hits so
-                    # freshly-added modules show up before a manual sync.
-                    for fs_module in self._search_modules_filesystem(normalized_type):
-                        if fs_module.get('path') not in seen_paths:
-                            formatted_modules.append(fs_module)
+                    # Merge only modules absent from the DB index (no full-tree re-parse).
+                    for fs_module in self._merge_unindexed_filesystem_modules(
+                        seen_paths,
+                        normalized_type,
+                    ):
+                        formatted_modules.append(fs_module)
                     return formatted_modules
         except Exception as e:
             # Database search failed, fall back to filesystem
@@ -699,15 +691,7 @@ Examples:
         
         # Fallback to filesystem if DB is empty or failed
         if not modules:
-            # Check if we should suggest syncing
-            try:
-                if hasattr(self.framework, 'module_sync_manager') and self.framework.module_sync_manager:
-                    stats = self.framework.module_sync_manager.get_module_stats()
-                    if stats.get('total', 0) == 0:
-                        print_warning("No modules found in database. Run 'sync now' to synchronize modules from filesystem to database for faster searches.")
-            except Exception:
-                pass
-            
+            self._warn_if_module_db_empty()
             modules = self._search_modules_filesystem(normalized_type)
         
         return modules or []
@@ -741,120 +725,98 @@ Examples:
             return None
         return slug.replace("_", "-")
 
-    def _extract_module_metadata_from_source(self, file_path: str) -> Dict[str, Any]:
-        """Extract basic module metadata from source file without loading the module (fast)"""
-        metadata = {
-            'name': '',
-            'description': 'No description',
-            'author': 'Unknown'
-        }
-        
-        if not os.path.exists(file_path):
-            return metadata
-        
+    def _warn_if_module_db_empty(self) -> None:
+        if ShowCommand._warned_empty_module_db:
+            return
         try:
-            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-                source = f.read()
-            
-            # Parse the AST
-            tree = ast.parse(source, filename=file_path)
-            
-            # Helper to extract string value from AST node (ast.Constant since Python 3.8;
-            # ast.Str was removed in Python 3.14)
-            def get_string_value(node):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    return node.value
-                return None
-            
-            # Look for __info__ dictionary in the module
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Assign):
-                    for target in node.targets:
-                        if isinstance(target, ast.Name) and target.id == '__info__':
-                            # Found __info__ assignment
-                            if isinstance(node.value, ast.Dict):
-                                # Extract values from dictionary
-                                for k, v in zip(node.value.keys, node.value.values):
-                                    key = get_string_value(k)
-                                    if key:
-                                        value = get_string_value(v)
-                                        if value is not None:
-                                            key_lower = key.lower()
-                                            if key_lower == 'name':
-                                                metadata['name'] = value
-                                            elif key_lower == 'description':
-                                                metadata['description'] = value
-                                            elif key_lower == 'author':
-                                                metadata['author'] = value
-                            break
-                
-                # Also check for class attributes (name, description, author) in Module class
-                if isinstance(node, ast.ClassDef) and node.name == 'Module':
-                    for item in node.body:
-                        if isinstance(item, ast.Assign):
-                            for target in item.targets:
-                                if isinstance(target, ast.Name):
-                                    if target.id in ('name', 'description', 'author'):
-                                        value = get_string_value(item.value)
-                                        if value is not None:
-                                            if target.id == 'name':
-                                                metadata['name'] = value
-                                            elif target.id == 'description':
-                                                metadata['description'] = value
-                                            elif target.id == 'author':
-                                                metadata['author'] = value
-        except (SyntaxError, ValueError, AttributeError):
-            # If parsing fails, return default metadata
-            pass
+            sm = getattr(self.framework, "module_sync_manager", None)
+            if sm:
+                stats = sm.get_module_stats()
+                if stats.get("total", 0) == 0:
+                    ShowCommand._warned_empty_module_db = True
+                    print_warning(
+                        "Module index is empty. Background sync may be running; "
+                        "use 'sync now' for an immediate full index."
+                    )
         except Exception:
-            # Other exceptions - return default
             pass
-        
-        return metadata
-    
+
+    def _metadata_from_file(self, file_path: str) -> Dict[str, Any]:
+        if str(file_path).startswith("library://"):
+            from core.workflows.module_bridge import (
+                library_workflow_search_metadata,
+                workflow_id_from_uri,
+            )
+
+            return library_workflow_search_metadata(workflow_id_from_uri(file_path)) or {}
+        try:
+            return extract_module_search_metadata(file_path) or {}
+        except Exception:
+            return {}
+
+    def _filesystem_module_record(self, module_path: str, file_path: str) -> Dict[str, Any]:
+        module_type = self._detect_module_type(module_path)
+        try:
+            metadata = self._metadata_from_file(file_path)
+            author = metadata.get("author") or "Unknown"
+            if isinstance(author, list):
+                author = ", ".join(str(a) for a in author if a) or "Unknown"
+            return {
+                "path": module_path,
+                "name": metadata.get("name") or module_path,
+                "description": self._resolve_module_description(
+                    module_path,
+                    str(metadata.get("description") or ""),
+                ),
+                "type": module_type,
+                "author": str(author),
+            }
+        except Exception:
+            return {
+                "path": module_path,
+                "name": module_path,
+                "description": "No description",
+                "type": module_type,
+                "author": "Unknown",
+            }
+
+    def _discovered_modules_for_listing(self, module_type_filter: str | None) -> Dict[str, str]:
+        loader = self.framework.module_loader
+        if module_type_filter:
+            return loader.discover_modules_scoped(module_type_filter)
+        return loader.discover_modules()
+
+    def _merge_unindexed_filesystem_modules(
+        self,
+        indexed_paths: set,
+        module_type_filter: str | None,
+    ) -> List[Dict[str, Any]]:
+        """Parse only filesystem modules missing from the database index."""
+        merged: List[Dict[str, Any]] = []
+        try:
+            discovered = self._discovered_modules_for_listing(module_type_filter)
+            for module_path, file_path in discovered.items():
+                if module_path in indexed_paths:
+                    continue
+                module_type = self._detect_module_type(module_path)
+                if module_type_filter and not self._type_matches(module_type, module_type_filter):
+                    continue
+                merged.append(self._filesystem_module_record(module_path, file_path))
+        except Exception as exc:
+            logging.debug("Unindexed module merge failed: %s", exc)
+        return merged
+
     def _search_modules_filesystem(self, module_type_filter: str = None):
         """Search modules from filesystem as fallback (optimized - no module loading)"""
         modules = []
         try:
-            discovered_modules = self.framework.module_loader.discover_modules()
-            
+            discovered_modules = self._discovered_modules_for_listing(module_type_filter)
+
             for module_path, file_path in discovered_modules.items():
                 module_type = self._detect_module_type(module_path)
                 if module_type_filter and not self._type_matches(module_type, module_type_filter):
                     continue
-                
-                # Extract metadata directly from source file (fast, no module loading)
-                try:
-                    if str(file_path).startswith("library://"):
-                        from core.workflows.module_bridge import (
-                            library_workflow_search_metadata,
-                            workflow_id_from_uri,
-                        )
-
-                        metadata = library_workflow_search_metadata(
-                            workflow_id_from_uri(file_path)
-                        )
-                    else:
-                        metadata = self._extract_module_metadata_from_source(file_path)
-                    modules.append({
-                        'path': module_path,
-                        'name': metadata.get('name') or module_path,
-                        'description': self._resolve_module_description(
-                            module_path,
-                            metadata.get('description', ''),
-                        ),
-                        'type': module_type,
-                        'author': metadata.get('author', 'Unknown')
-                    })
-                except Exception:
-                    # If extraction fails, just add basic info
-                    modules.append({
-                        'path': module_path,
-                        'name': module_path,
-                        'description': 'No description',
-                        'type': module_type,
-                        'author': 'Unknown'
-                    })
+                modules.append(self._filesystem_module_record(module_path, file_path))
         except Exception as e:
             print_info(f"Error searching filesystem: {e}")
         

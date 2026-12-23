@@ -10,6 +10,7 @@ Workflow logic lives in :mod:`interfaces.command_system.builtin.agent` (services
 import argparse
 import json
 import random
+from typing import Optional
 
 from interfaces.command_system.base_command import BaseCommand
 from interfaces.command_system.builtin.agent import AgentServices
@@ -40,6 +41,7 @@ from interfaces.command_system.builtin.agent.mission_profiles import apply_missi
 from interfaces.command_system.builtin.scanner_command import ScannerCommand
 from interfaces.command_system.builtin.sessions_command import SessionsCommand
 from core.output_handler import (
+    end_progress,
     print_error,
     print_info,
     print_status,
@@ -544,6 +546,11 @@ Examples:
                 "(legacy bare `agent <target>` behavior)."
             ),
         )
+        parser.add_argument(
+            "--no-auto-profile",
+            action="store_true",
+            help="Do not infer mission profile from the target URL (GraphQL/API/OT, etc.).",
+        )
         parser.add_argument("--help", "-h", action="store_true")
         return parser
 
@@ -604,11 +611,17 @@ Examples:
         if hostname:
             print_info(f"Add the target to scope: scope allow add domain {hostname}")
 
+    def _maybe_auto_mission_profile(self, parsed) -> Optional[str]:
+        from interfaces.command_system.builtin.agent.profile_auto_router import apply_auto_mission_profile
+
+        return apply_auto_mission_profile(parsed)
+
     def _maybe_apply_easy_agent_defaults(self, parsed) -> list:
         notes: list = []
         if not self._easy_defaults_eligible(parsed):
             return notes
-        parsed.profile = _DEFAULT_EASY_AGENT_PROFILE
+        if not str(getattr(parsed, "profile", "") or "").strip():
+            parsed.profile = _DEFAULT_EASY_AGENT_PROFILE
         if not str(getattr(parsed, "goal", "") or "").strip():
             parsed.goal = "validate"
         if not parsed.llm_local and probe_local_llm_reachable(parsed.llm_endpoint):
@@ -682,6 +695,9 @@ Examples:
             return bool(parsed.help)
 
         easy_notes = self._maybe_apply_easy_agent_defaults(parsed)
+        auto_note = self._maybe_auto_mission_profile(parsed)
+        if auto_note:
+            easy_notes.append(auto_note)
         profile_overrides = {}
         if getattr(parsed, "profile", None):
             try:
@@ -917,7 +933,13 @@ Examples:
                     )
                     return False
 
-        module_capability_catalog = self._agent.module_catalog.build_module_capability_catalog()
+        print_status(
+            "Agent: preparing module capability index (first run can take ~30s)…"
+        )
+        module_capability_catalog = self._agent.module_catalog.build_module_capability_catalog(
+            show_progress=True,
+        )
+        end_progress()
         delay_min = max(0.0, float(parsed.request_delay_min))
         delay_max = max(0.0, float(parsed.request_delay_max))
         if delay_max < delay_min:
@@ -1337,20 +1359,21 @@ Examples:
             restore_module_context(self.framework, previous_module, announce=False)
 
     def _run_doctor(self, args) -> bool:
+        from core.output_handler import end_progress
+
         as_json = "--json" in [str(value) for value in args]
         doctor = AgentDoctor(self.framework)
         if as_json:
-            payload = doctor.run_json()
+            payload = doctor.run_json(show_progress=False)
             print_info(json.dumps(payload, indent=2))
             return bool(payload.get("ok"))
-        checks = doctor.run()
+        checks = doctor.run(show_progress=True)
+        end_progress()
         ok = True
-        for name, row in checks.items():
+        for row in checks.values():
             status = bool(row.get("ok"))
             optional = bool(row.get("optional"))
             ok = ok and (status or optional)
-            printer = print_success if status else (print_warning if optional else print_error)
-            printer(f"agent doctor {name}: {'ok' if status else 'failed'} {row}")
         return ok
 
     def _run_mission_board(self, args) -> bool:
@@ -1929,6 +1952,7 @@ Examples:
             DEFAULT_FAMILIES,
             annotate_benchmark_suite,
             annotate_catalog,
+            annotate_priority_http_catalog,
         )
 
         tokens = [str(arg) for arg in (args or [])]
@@ -1947,7 +1971,13 @@ Examples:
                 except ValueError:
                     limit = 0
         discovered = self._agent.module_catalog._get_module_catalog()
-        if "--suite" in tokens:
+        if "--priority-http" in tokens:
+            payload = annotate_priority_http_catalog(
+                discovered,
+                self._agent.module_catalog.extract_static_module_metadata,
+                dry_run=dry_run,
+            )
+        elif "--suite" in tokens:
             payload = annotate_benchmark_suite(
                 discovered,
                 self._agent.module_catalog.extract_static_module_metadata,

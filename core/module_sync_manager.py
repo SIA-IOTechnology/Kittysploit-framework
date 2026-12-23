@@ -709,9 +709,11 @@ class ModuleSyncManager:
                     .all()
                 )
                 type_map = dict(rows)
-                for module_type in ['exploits', 'auxiliary', 'payloads', 'listeners', 'post', 'scanner', 'encoder', 'transform']:
-                    stats[module_type] = type_map.get(module_type, 0)
-                stats['transform'] = stats.get('transform', 0) + type_map.get('obfuscator', 0)
+                for db_type, count in type_map.items():
+                    stats[str(db_type)] = int(count or 0)
+                # Legacy aliases used elsewhere in the codebase
+                stats["encoder"] = stats.get("encoder", 0) + stats.get("encoders", 0)
+                stats["transform"] = stats.get("transform", 0) + stats.get("transforms", 0) + type_map.get("obfuscator", 0)
 
                 return stats
                 

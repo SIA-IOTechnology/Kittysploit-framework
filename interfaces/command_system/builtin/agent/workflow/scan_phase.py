@@ -62,8 +62,13 @@ class ScanPhaseMixin:
             )
             return state
         print_status("Scanning target...")
-        request_intel_results = self._ingest_http_request_intelligence(state)
+        # Reachability before request-intel so the budget is not exhausted on replay/active probes.
         reachable, reason = self._probe_target_reachability(state)
+        request_intel_results = self._ingest_http_request_intelligence(state)
+        if not reachable:
+            inferred, inferred_reason = self._reachability_from_proxy_intel(state, reason)
+            if inferred:
+                reachable, reason = True, inferred_reason
         state.target_reachable = reachable
         state.reachability_reason = reason
         self._append_timeline_event(
@@ -108,6 +113,17 @@ class ScanPhaseMixin:
                     "(passive OSINT may continue)."
                 )
                 state.campaign_stop_reason = "target_unreachable_passive_only"
+            elif self._proxy_intel_supports_campaign(state):
+                kb = state.knowledge_base if isinstance(state.knowledge_base, dict) else {}
+                kb["reachability_via_proxy_intel"] = True
+                state.knowledge_base = kb
+                state.target_reachable = True
+                state.reachability_reason = (
+                    f"Direct probe inconclusive ({reason}); continuing from KittyProxy traffic."
+                )
+                print_warning(state.reachability_reason)
+                if request_intel_results:
+                    state.results = list(request_intel_results)
             elif self._has_proxy_request_intel(state):
                 state.results = list(request_intel_results)
                 state.vulnerable_results = []
@@ -279,6 +295,7 @@ class ScanPhaseMixin:
         self._sync_campaign_goal(state)
         if isinstance(state.knowledge_base, dict):
             state.knowledge_base["planner_campaign_goal"] = state.campaign_goal or ""
+        modules = self._enrich_scan_module_pool(state, modules)
         # Avoid mixed/interleaved module output in verbose mode: run campaign
         # phases sequentially so logs remain attributable to the right module.
         phase_threads = 1 if verbose or self._discreet_mode(state) else max(2, min(threads, 8))
@@ -312,6 +329,7 @@ class ScanPhaseMixin:
                 [m.get("path") for m in selected if m.get("path")],
                 set(),
                 set(),
+                state=state,
             )
             self._ingest_sessions_from_scan_results(state, single_pass_results)
             return self._finalize_scan_campaign(
@@ -374,6 +392,7 @@ class ScanPhaseMixin:
                 selected_paths,
                 cms_probe_hints,
                 set(),
+                state=state,
             )
             self._record_module_performance_phase(state, kb_pre_cms_probe, cms_probe_results, "cms-probe")
             self._append_timeline_event(
@@ -532,6 +551,7 @@ class ScanPhaseMixin:
                 selected_paths,
                 phase_hints,
                 set(),
+                state=state,
             )
             self._record_module_performance_phase(state, kb_pre_phase, phase_results, phase_name)
             self._append_timeline_event(
@@ -632,6 +652,7 @@ class ScanPhaseMixin:
                         selected_paths,
                         inject_hints,
                         set(),
+                        state=state,
                     )
                     self._record_module_performance_phase(state, kb_pre_inject, inject_results, "injection")
                     self._append_timeline_event(
@@ -732,6 +753,7 @@ class ScanPhaseMixin:
                     selected_paths,
                     specialized_hints,
                     specializations,
+                    state=state,
                 )
                 self._record_module_performance_phase(state, kb_pre_adaptive, specialized_results, "adaptive")
                 self._append_timeline_event(
@@ -834,6 +856,7 @@ class ScanPhaseMixin:
                     followup_hints,
                     set(),
                     phase="follow-up",
+                    state=state,
                 )
                 self._record_module_performance_phase(state, kb_pre_followup, followup_results, "follow-up")
                 self._append_timeline_event(
@@ -903,6 +926,7 @@ class ScanPhaseMixin:
         # Final targeted pass using collected hints.
         remaining = max_modules - len(executed_paths)
         if remaining > 0:
+            modules = self._enrich_scan_module_pool(state, modules)
             targeted_pool = [m for m in modules if m.get("path") not in executed_paths]
             targeted_pool = self._filter_modules_for_cms_lock(
                 targeted_pool,
@@ -919,6 +943,7 @@ class ScanPhaseMixin:
                 remaining,
                 specializations=state.scan_specializations,
                 knowledge_base=state.knowledge_base,
+                state=state,
             )
             if targeted:
                 self._append_timeline_event(
@@ -956,6 +981,7 @@ class ScanPhaseMixin:
                     selected_paths,
                     targeted_hints,
                     set(),
+                    state=state,
                 )
                 self._record_module_performance_phase(state, kb_pre_targeted, targeted_results, "targeted")
                 self._append_timeline_event(
@@ -1208,6 +1234,7 @@ class ScanPhaseMixin:
                 phase_hints,
                 set(),
                 phase="shell-hunter",
+                state=state,
             )
             self._record_module_performance_phase(state, kb_pre, phase_results, "shell-hunter")
             self._append_timeline_event(
@@ -2189,6 +2216,7 @@ class ScanPhaseMixin:
             tech_hints,
             max_modules,
             knowledge_base=state.knowledge_base,
+            state=state,
         )
         if verbose:
             hints_display = ", ".join(sorted(tech_hints)) if tech_hints else "none"
@@ -2352,6 +2380,7 @@ class ScanPhaseMixin:
                 per_host,
                 specializations=specs,
                 knowledge_base=kb if isinstance(kb, dict) else {},
+                state=state,
             )
             if not batch:
                 continue
@@ -2373,6 +2402,7 @@ class ScanPhaseMixin:
                     paths,
                     hints,
                     specs,
+                    state=state,
                 )
                 kb["derived_host_scans"].append({
                     "host": host,
@@ -2491,6 +2521,7 @@ class ScanPhaseMixin:
                 list(state.knowledge_base.get("tech_hints") or []),
                 list(state.scan_specializations or []),
                 phase="expanded-osint",
+                state=state,
             )
         return results
 
@@ -2503,6 +2534,57 @@ class ScanPhaseMixin:
             2404: "ics", 47808: "ics", 4840: "ics", 111: "ics", 8000: "ics",
         }
         return mapping.get(int(port))
+
+    def _enrich_scan_module_pool(self, state: AgentState, modules: List[Any]) -> List[Any]:
+        kb = state.knowledge_base if isinstance(state.knowledge_base, dict) else {}
+        hints = list(kb.get("tech_hints") or [])
+        try:
+            return self._catalog.enrich_campaign_pool(
+                list(modules or []),
+                framework=self.framework,
+                kb=kb,
+                tech_hints=hints,
+                expanded=bool(getattr(state, "expanded_surface", False)),
+            )
+        except Exception:
+            return list(modules or [])
+
+    def _playbook_priority_modules(
+        self,
+        modules: Sequence[Any],
+        knowledge_base: Optional[Dict[str, Any]],
+        *,
+        max_pins: int = 3,
+        skip_reason_fn: Any = None,
+    ) -> List[Any]:
+        if not isinstance(knowledge_base, dict) or max_pins <= 0:
+            return []
+        try:
+            from core.playbooks.coverage import refresh_playbook_planner_hints
+
+            hints = refresh_playbook_planner_hints(knowledge_base)
+        except Exception:
+            return []
+        if not hints:
+            return []
+        by_path = {
+            str(m.get("path")): m
+            for m in (modules or [])
+            if isinstance(m, dict) and m.get("path")
+        }
+        pinned: List[Any] = []
+        for path, weight in sorted(hints.items(), key=lambda item: -float(item[1] or 0)):
+            if len(pinned) >= max_pins:
+                break
+            if float(weight or 0) < 0.32:
+                continue
+            row = by_path.get(str(path))
+            if row is None:
+                continue
+            if skip_reason_fn and skip_reason_fn(str(path), knowledge_base):
+                continue
+            pinned.append(row)
+        return pinned
 
     def _pick_recon_modules(self, modules, state: Optional[AgentState] = None):
         recon = []
@@ -2577,7 +2659,15 @@ class ScanPhaseMixin:
         )
         return picked
 
-    def _rank_targeted_modules(self, modules, tech_hints, max_modules, specializations=None, knowledge_base=None):
+    def _rank_targeted_modules(
+        self,
+        modules,
+        tech_hints,
+        max_modules,
+        specializations=None,
+        knowledge_base=None,
+        state: Optional[AgentState] = None,
+    ):
         """
         Deterministic targeted ranking using technology hints + generic web safety checks.
         """
@@ -2626,12 +2716,24 @@ class ScanPhaseMixin:
             if not strong_wordpress and ("wp_plugin_exclusive" in path or "wp_plugin_exclusive" in blob):
                 continue
 
+            kb = knowledge_base if isinstance(knowledge_base, dict) else {}
+            agent_delta = None
+            if kb:
+                hard_skip = self._module_hard_stack_skip_reason(path, kb)
+                if hard_skip:
+                    continue
+                agent_delta = heuristic_agent_score_delta(module, kb, tech_hints_seq)
+                if agent_delta is not None and agent_delta < 0:
+                    continue
+
             score = score_tech_hints_in_blob(blob, tech_hints_seq, weight=4)
             score += score_rules(blob, generic_rules)
             score += score_rules(blob, core_rules)
             score += score_rules(blob, detect_fingerprint_rules)
 
-            kb = knowledge_base or {}
+            if agent_delta is not None and agent_delta > 0:
+                score += int(round(agent_delta * 4))
+
             if isinstance(kb, dict) and kb.get("expanded_surface"):
                 if self._is_expanded_surface_module_path(path):
                     score += 2
@@ -2645,14 +2747,42 @@ class ScanPhaseMixin:
                 elif any(token in blob for token in fuzz_penalty_tokens):
                     score -= 6
 
+            if isinstance(kb, dict) and kb:
+                align = goal_alignment_delta(
+                    module,
+                    kb,
+                    path,
+                    include_pre_cost_bonuses=True,
+                    include_chain_observation_penalty=True,
+                )
+                if align:
+                    score += int(round(float(align) * 5))
+
             ranked.append((score, -idx, module))
 
         ranked.sort(reverse=True)
         selected = []
         selected_paths = set()
 
+        pinned = self._playbook_priority_modules(
+            modules,
+            knowledge_base if isinstance(knowledge_base, dict) else {},
+            max_pins=min(3, max(1, max_modules // 4)),
+            skip_reason_fn=self._module_hard_stack_skip_reason,
+        )
+        for module in pinned:
+            path = module.get("path")
+            if path and path not in selected_paths:
+                selected.append(module)
+                selected_paths.add(path)
+
         # Always seed with a compact baseline of high-value modules.
-        baseline = self._select_baseline_modules(modules, cms_specializations)
+        baseline = self._select_baseline_modules(
+            modules,
+            cms_specializations,
+            knowledge_base=knowledge_base if isinstance(knowledge_base, dict) else {},
+            state=state,
+        )
         for module in baseline:
             path = module.get("path")
             if path and path not in selected_paths:
@@ -2678,15 +2808,27 @@ class ScanPhaseMixin:
             selected = modules[:max_modules]
         return selected
 
-    def _select_baseline_modules(self, modules, cms_specializations=None):
+    def _select_baseline_modules(
+        self,
+        modules,
+        cms_specializations=None,
+        *,
+        knowledge_base: Optional[Dict[str, Any]] = None,
+        state: Optional[AgentState] = None,
+    ):
         """
         Baseline modules to keep framework coverage broad but bounded.
         """
         cms_specializations = set([str(x).lower() for x in (cms_specializations or [])])
+        kb = knowledge_base if isinstance(knowledge_base, dict) else {}
+        goal = str(getattr(state, "campaign_goal", "") or kb.get("planner_campaign_goal") or "").lower()
+        safety = str(getattr(state, "safety_profile", "") or "").lower()
+        validate_like = goal in ("validate", "recon", "") or safety in ("safe", "discreet")
+        kb_saturated = information_score_kb(kb) >= 38.0 if kb else False
         if cms_specializations:
             wanted_tokens = [
-                "scanner/http/security_headers",
-                "scanner/http/sensitive_files",
+                "scanner/http/security_headers_detect",
+                "scanner/http/sensitive_files_detect",
             ]
             if "wordpress" in cms_specializations:
                 wanted_tokens.extend([
@@ -2704,6 +2846,17 @@ class ScanPhaseMixin:
                     "scanner/http/joomla_detect",
                     "auxiliary/scanner/http/joomla_scanner",
                 ])
+        elif validate_like and not kb_saturated:
+            wanted_tokens = [
+                "scanner/http/security_headers_detect",
+                "scanner/http/sensitive_files_detect",
+                "scanner/http/robots_txt_detect",
+                "scanner/http/server_banner_detect",
+            ]
+        elif validate_like and kb_saturated:
+            wanted_tokens = [
+                "scanner/http/security_headers_detect",
+            ]
         else:
             wanted_tokens = [
                 "auxiliary/scanner/http/crawler",
@@ -2711,14 +2864,22 @@ class ScanPhaseMixin:
                 "auxiliary/scanner/http/xss_scanner",
                 "auxiliary/scanner/http/lfi_fuzzer",
                 "auxiliary/scanner/http/ssrf_scanner",
-                "scanner/http/security_headers",
-                "scanner/http/sensitive_files",
+                "scanner/http/security_headers_detect",
+                "scanner/http/sensitive_files_detect",
             ]
+            if kb_saturated:
+                wanted_tokens = [
+                    t for t in wanted_tokens
+                    if not any(x in t for x in ("crawler", "xss_scanner", "lfi_fuzzer", "ssrf_scanner"))
+                ]
 
         selected = []
         for token in wanted_tokens:
             for module in modules:
                 if token in module_path_lower(module):
+                    path = module_path_lower(module)
+                    if kb and self._module_hard_stack_skip_reason(path, kb):
+                        break
                     selected.append(module)
                     break
         return selected

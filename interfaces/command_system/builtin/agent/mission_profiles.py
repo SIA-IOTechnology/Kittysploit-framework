@@ -11,7 +11,7 @@ MISSION_PROFILES: Dict[str, Dict[str, Any]] = {
     "quick": {
         "safety_profile": "discreet",
         "approved_risks": ["read", "active"],
-        "request_budget": 30,
+        "request_budget": 45,
         "http_replay": "safe",
         "campaign_goal": "validate",
         "discovery_mode": True,

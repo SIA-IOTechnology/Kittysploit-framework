@@ -8,6 +8,7 @@ Command registry for managing and loading commands dynamically
 import os
 import importlib
 import inspect
+import threading
 import time
 import logging
 from contextlib import nullcontext
@@ -19,6 +20,101 @@ from core.history_manager import HistoryManager
 
 
 logger = logging.getLogger(__name__)
+
+BUILTIN_COMMAND_STEMS = (
+    "banner",
+    "agent",
+    "tuto",
+    "help",
+    "clear",
+    "exit",
+    "use",
+    "show",
+    "run",
+    "search",
+    "set",
+    "back",
+    "interpreter",
+    "workspace",
+    "pro",
+    "sync",
+    "debug",
+    "collab_server",
+    "collab_connect",
+    "collab_chat",
+    "collab_disconnect",
+    "debug_proxy",
+    "proxy",
+    "demo",
+    "guardian",
+    "market",
+    "browser_server",
+    "sessions",
+    "shell",
+    "compatible_payloads",
+    "edit",
+    "network_discover",
+    "myip",
+    "http",
+    "history",
+    "plugin",
+    "generate",
+    "host_stager",
+    "deploy_agent",
+    "host",
+    "vuln",
+    "note",
+    "jobs",
+    "listen",
+    "msf",
+    "check",
+    "doctor",
+    "attack",
+    "inventory",
+    "lab",
+    "sound",
+    "assistant",
+    "pattern",
+    "reset",
+    "syscall",
+    "detection_pack",
+    "api_import",
+    "new",
+    "collab_share_module",
+    "collab_sync_module",
+    "collab_edit_module",
+    "collab_sync_edit",
+    "environments",
+    "irc",
+    "reload",
+    "report",
+    "export",
+    "scanner",
+    "tor",
+    "tailnet",
+    "telegram",
+    "route",
+    "redirector",
+    "c2log",
+    "beacon",
+    "bloodhound",
+    "agent_task",
+    "mcp",
+    "mobile",
+    "scope",
+    "room",
+    "campaign",
+    "graph",
+    "vault",
+    "workflows",
+    "triggers",
+    "offload",
+)
+
+
+def _lazy_builtin_commands_enabled() -> bool:
+    raw = os.environ.get("KITTYSPLOIT_LAZY_COMMANDS", "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
 
 
 class CommandRegistry:
@@ -50,9 +146,19 @@ class CommandRegistry:
         
         self.history_manager = HistoryManager(framework.db_manager, workspace_id, framework)
         self._history_workspace_id = self.history_manager.refresh_workspace()
-        
-        # Load built-in commands
-        self._load_builtin_commands()
+
+        self._builtin_stems = list(BUILTIN_COMMAND_STEMS)
+        self._builtin_loaded: set[str] = set()
+        self._builtin_load_lock = threading.Lock()
+        self._lazy_builtins = _lazy_builtin_commands_enabled()
+        self._preload_started = False
+
+        if self._lazy_builtins:
+            # Eager-load only commands needed for immediate interactive use.
+            for essential in ("banner", "help", "exit", "clear", "use"):
+                self._load_one_builtin(essential)
+        else:
+            self._load_all_builtin_commands()
         
         # Load custom commands from commands directory
         self._load_custom_commands()
@@ -60,119 +166,72 @@ class CommandRegistry:
         # Load command history from database
         self._load_command_history()
     
-    def _load_builtin_commands(self):
-        """Load built-in commands"""
-        builtin_commands = [
-            'banner',
-            'agent',
-            'tuto',
-            'help', 
-            'clear',
-            'exit',
-            'use',
-            'show',
-            'run',
-            'search',
-            'set',
-            'back',
-            'interpreter',
-            'workspace',
-            'pro',
-            'sync',
-            'debug',
-            'collab_server',
-            'collab_connect',
-            'collab_chat',
-            'collab_disconnect',
-            'debug_proxy',
-            'proxy',
-            'demo',
-            'guardian',
-            'market',
-            'browser_server',
-            'sessions',
-            'shell',
-            'compatible_payloads',
-            'edit',
-            'network_discover',
-            'myip',
-            'http',
-            'history',
-            'plugin',
-            'generate',
-            'host_stager',
-            'deploy_agent',
-            'host',
-            'vuln',
-            'note',
-            'jobs',
-            'listen',
-            'msf',
-            'check',
-            'doctor',
-            'attack',
-            'inventory',
-            'lab',
-            'sound',
-            'assistant',
-            'pattern',
-            'reset',
-            'syscall',
-            'detection_pack',
-            'api_import',
-            'new',
-            'collab_share_module',
-            'collab_sync_module',
-            'collab_edit_module',
-            'collab_sync_edit',
-            'environments',
-            'irc',
-            'reload',
-            'report',
-            'export',
-            'scanner',
-            'tor',
-            'tailnet',
-            'telegram',
-            'route',
-            'redirector',
-            'c2log',
-            'beacon',
-            'bloodhound',
-            'agent_task',
-            'mcp',
-            'mobile',
-            'scope',
-            'room',
-            'campaign',
-            'graph',
-            'vault',
-            'workflows',
-            'triggers',
-            'offload',
-        ]
-        
-        for command_name in builtin_commands:
+    def _load_all_builtin_commands(self) -> None:
+        for stem in self._builtin_stems:
+            self._load_one_builtin(stem)
+
+    def _load_one_builtin(self, stem: str) -> bool:
+        stem = str(stem or "").strip()
+        if not stem or stem in self._builtin_loaded:
+            return stem in self._builtin_loaded
+        with self._builtin_load_lock:
+            if stem in self._builtin_loaded:
+                return True
             try:
-                module_name = f"interfaces.command_system.builtin.{command_name}_command"
+                module_name = f"interfaces.command_system.builtin.{stem}_command"
                 module = importlib.import_module(module_name)
-                
-                # Find the command class
-                for name, obj in inspect.getmembers(module):
-                    if (inspect.isclass(obj) and 
-                        issubclass(obj, BaseCommand) and 
-                        obj != BaseCommand):
+                for _name, obj in inspect.getmembers(module):
+                    if inspect.isclass(obj) and issubclass(obj, BaseCommand) and obj != BaseCommand:
                         self.register_command(obj)
                         break
-            except ImportError as e:
-                # Command not found, skip
-                logger.debug("Could not import built-in command %r", command_name, exc_info=True)
-                print(f"Warning: Could not import {command_name}: {e}")
+                self._builtin_loaded.add(stem)
+                return True
+            except ImportError as exc:
+                logger.debug("Could not import built-in command %r", stem, exc_info=True)
+                print(f"Warning: Could not import {stem}: {exc}")
+            except Exception as exc:
+                logger.exception("Error loading built-in command %r", stem)
+                print(f"Error loading {stem}: {exc}")
+            self._builtin_loaded.add(stem)
+            return False
+
+    def _ensure_builtin_for_name(self, command_name: str) -> None:
+        resolved = self.resolve_command_name(command_name)
+        if resolved in self.command_classes:
+            return
+        if not self._lazy_builtins:
+            return
+        self._load_one_builtin(resolved)
+        if resolved in self.command_classes:
+            return
+        for stem in self._builtin_stems:
+            if stem in self._builtin_loaded:
                 continue
-            except Exception as e:
-                logger.exception("Error loading built-in command %r", command_name)
-                print(f"Error loading {command_name}: {e}")
-                continue
+            self._load_one_builtin(stem)
+            if resolved in self.command_classes:
+                return
+
+    def preload_builtins_async(self) -> None:
+        """Warm remaining built-in command modules after the prompt is shown."""
+        if not self._lazy_builtins:
+            return
+        if self._preload_started:
+            return
+        if os.environ.get("KITTYSPLOIT_SKIP_COMMAND_PRELOAD", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            return
+        self._preload_started = True
+
+        def _run() -> None:
+            for stem in self._builtin_stems:
+                if stem not in self._builtin_loaded:
+                    self._load_one_builtin(stem)
+
+        threading.Thread(target=_run, daemon=True, name="kitty-cmd-preload").start()
     
     def _load_command_history(self):
         """Load command history from database"""
@@ -302,6 +361,7 @@ class CommandRegistry:
         """
         original_name = command_name
         command_name = self.resolve_command_name(command_name)
+        self._ensure_builtin_for_name(original_name)
 
         if command_name not in self.command_classes:
             raise KittyException(f"Unknown command: '{original_name}'")
@@ -324,10 +384,18 @@ class CommandRegistry:
         Returns:
             List[str]: List of command names
         """
+        if self._lazy_builtins:
+            return sorted(set(self.command_classes.keys()) | set(self._builtin_stems))
         return list(self.command_classes.keys())
 
     def get_completion_command_names(self) -> List[str]:
         """Primary command names plus registered aliases (for tab completion)."""
+        if self._lazy_builtins:
+            return sorted(
+                set(self.command_classes.keys())
+                | set(self.command_aliases.keys())
+                | set(self._builtin_stems)
+            )
         return sorted(set(self.command_classes.keys()) | set(self.command_aliases.keys()))
     
     def get_command_help(self, command_name: str = None) -> str:

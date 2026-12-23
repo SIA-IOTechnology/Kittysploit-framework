@@ -180,6 +180,7 @@ from interfaces.command_system.builtin.agent.io_utils import atomic_write_json, 
 from interfaces.command_system.builtin.agent.module_scoring import (
     ModuleScoreRules,
     estimate_network_cost,
+    heuristic_agent_score_delta,
     information_score_kb,
     module_blob_lower,
     module_path_lower,
@@ -191,6 +192,7 @@ from interfaces.command_system.builtin.agent.crawler_intelligence import (
     merge_crawler_overrides,
 )
 from interfaces.command_system.builtin.agent.campaign_utility import (
+    goal_alignment_delta,
     module_utility,
     select_opportunistic_batch,
     unified_module_score,

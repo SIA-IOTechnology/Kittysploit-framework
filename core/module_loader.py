@@ -13,15 +13,35 @@ import sys
 import traceback
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Iterable, List, Dict, Any, Optional, Tuple
 
 from core.framework.base_module import BaseModule
 from core.utils.module_static_metadata import (
     extract_module_search_metadata,
     infer_module_type_from_path,
+    normalize_module_type,
     search_text_matches_title_description,
     validate_static_module_contract,
 )
+
+_SKIP_DISCOVERY_DIRS = frozenset({"__pycache__", ".pytest_cache", ".git", ".mypy_cache"})
+
+# Relative paths under ``modules/`` for typed listing (``show exploits``, etc.).
+_SCOPED_LISTING_DIRS: Dict[str, Tuple[str, ...]] = {
+    "exploits": ("exploits", "post/browser/exploit"),
+    "auxiliary": ("auxiliary",),
+    "payloads": ("payloads",),
+    "post": ("post",),
+    "listeners": ("listeners",),
+    "encoders": ("encoders",),
+    "transform": ("transforms", "obfuscators"),
+    "workflow": ("workflow",),
+    "docker_environment": ("docker_environments", "docker_environment"),
+    "backdoors": ("backdoors",),
+    "analysis": ("analysis",),
+    "scanner": ("scanner",),
+    "prestage": ("prestage",),
+}
 from core.module_search import ModuleSearchFilters, apply_module_search_filters, extract_search_facets
 
 # Import du PolicyEngine pour la validation
@@ -487,6 +507,43 @@ class ModuleLoader:
                 logging.warning("Module %s: %s", module_path, warning)
 
         return not errors or not self.strict_contract_validation
+
+    def _walk_python_modules_under(self, relative_roots: Iterable[str]) -> Dict[str, str]:
+        modules: Dict[str, str] = {}
+        for relative in relative_roots:
+            rel = str(relative or "").strip().strip("/").replace("\\", "/")
+            if not rel:
+                continue
+            base = os.path.join(self.modules_path, rel.replace("/", os.sep))
+            if not os.path.isdir(base):
+                continue
+            for root, dirs, files in os.walk(base):
+                dirs[:] = [d for d in dirs if d not in _SKIP_DISCOVERY_DIRS]
+                for file in files:
+                    if not file.endswith(".py") or file.startswith("__"):
+                        continue
+                    rel_path = os.path.relpath(os.path.join(root, file), self.modules_path)
+                    module_path = os.path.splitext(rel_path)[0].replace(os.path.sep, "/")
+                    modules[module_path] = os.path.join(root, file)
+        return modules
+
+    def discover_modules_scoped(self, module_type: str) -> Dict[str, str]:
+        """Discover module paths under type-specific trees (faster than a full tree walk)."""
+        key = normalize_module_type((module_type or "").strip())
+        roots = _SCOPED_LISTING_DIRS.get(key)
+        if not roots:
+            return self.discover_modules()
+        modules = self._walk_python_modules_under(roots)
+        if key == "workflow":
+            modules.update(self._discover_library_workflow_modules())
+        return modules
+
+    def discover_modules_under_prefix(self, path_prefix: str) -> Dict[str, str]:
+        """Discover modules under a single relative prefix (e.g. ``post/browser``)."""
+        prefix = str(path_prefix or "").strip().strip("/").replace("\\", "/")
+        if not prefix:
+            return self.discover_modules()
+        return self._walk_python_modules_under([prefix])
     
     def discover_modules(self, *, force: bool = False) -> Dict[str, str]:
         if not force and self._discovered_modules_cache is not None:
@@ -496,6 +553,7 @@ class ModuleLoader:
         
         # Recursively walk through the modules directory
         for root, dirs, files in os.walk(self.modules_path):
+            dirs[:] = [d for d in dirs if d not in _SKIP_DISCOVERY_DIRS]
             for file in files:
                 if file.endswith(".py") and not file.startswith("__"):
                     # Build the relative path of the module
@@ -1042,6 +1100,7 @@ class ModuleLoader:
             if os.path.exists(type_path):
                 # Recursively walk through the specific type directory
                 for root, dirs, files in os.walk(type_path):
+                    dirs[:] = [d for d in dirs if d not in _SKIP_DISCOVERY_DIRS]
                     for file in files:
                         if file.endswith(".py") and not file.startswith("__"):
                             # Build the relative path of the module
@@ -1172,8 +1231,11 @@ class ModuleLoader:
     def _search_modules_filesystem(self, filters: ModuleSearchFilters) -> List[Dict]:
         """Filesystem search: parse __info__ from source only (no import / no payload init)."""
         results = []
-        discovered_modules = self.discover_modules()
         type_filter = filters.normalized_type()
+        if type_filter:
+            discovered_modules = self.discover_modules_scoped(type_filter)
+        else:
+            discovered_modules = self.discover_modules()
 
         for module_path, file_path in discovered_modules.items():
             if type_filter:

@@ -7,19 +7,12 @@ pip-installed 'kittysploit' command.
 """
 
 import argparse
+import getpass
 import os
 import signal
 import sys
 import time
-from core.framework.framework import Framework
-from interfaces.cli import CLI
-from interfaces.rpc_server import RpcServer
-from interfaces.api_server import ApiServer
-from core.proxy_manager import ProxyManager
-from core.session import Session
-from core.output_handler import OutputHandler
 from core.output_handler import print_info, print_success, print_error, print_warning, print_debug, print_status
-from interfaces.command_system.command_registry import CommandRegistry
 from core.utils.shutdown import graceful_shutdown
 
 
@@ -167,7 +160,51 @@ def _serve_until_stopped(server, label):
         server.stop()
 
 
-def _ensure_encryption_unlocked(framework) -> bool:
+def _master_password_from_env() -> str:
+    for env_name in ("KITTYSPLOIT_MASTER_KEY", "KITTY_MASTER_KEY"):
+        value = (os.environ.get(env_name) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _should_prompt_master_password_early() -> bool:
+    """Avoid importing Framework when the user must type the master password interactively."""
+    if os.environ.get("KITTYSPLOIT_EARLY_MASTER_PROMPT", "1").strip().lower() in (
+        "0",
+        "false",
+        "no",
+        "off",
+    ):
+        return False
+    from core.encryption_manager import HAS_CRYPTOGRAPHY, EncryptionManager
+
+    if not HAS_CRYPTOGRAPHY:
+        return False
+    mgr = EncryptionManager()
+    if not mgr.is_initialized():
+        return False
+    if _master_password_from_env():
+        return False
+    if (os.environ.get("KITTYSPLOIT_SESSION_KEY") or os.environ.get("KITTY_SESSION_KEY") or "").strip():
+        return False
+    return True
+
+
+def _prompt_master_password_early() -> str:
+    print_status("Enter master password to decrypt sensitive data...")
+    try:
+        password = getpass.getpass("Master password: ")
+    except KeyboardInterrupt:
+        print_info("Operation cancelled by user.")
+        raise SystemExit(130)
+    if not password:
+        print_error("Password cannot be empty.")
+        raise SystemExit(1)
+    return password
+
+
+def _ensure_encryption_unlocked(framework, master_password: str = None) -> bool:
     """Prompt for / load master key before touching encrypted session data."""
     if framework.is_encryption_loaded():
         return True
@@ -181,8 +218,13 @@ def _ensure_encryption_unlocked(framework) -> bool:
         return True
     if not framework.is_encryption_initialized():
         print_info("Setting up encryption for sensitive data protection...")
-        if not framework.initialize_encryption():
+        if not framework.initialize_encryption(master_password):
             print_error("Failed to initialize encryption. Stopping framework.")
+            return False
+        return True
+    if master_password and not framework.is_encryption_loaded():
+        if not framework.load_encryption(master_password):
+            print_error("Failed to load encryption. Stopping framework.")
             return False
         return True
     if not framework.load_encryption():
@@ -218,18 +260,29 @@ def main():
     if getattr(args, "reset_key", False):
         sys.exit(0 if _reset_master_key() else 1)
 
-    # Initialize the framework.
+    if args.version:
+        from core.config import Config
+
+        print_info(f"KittySploit v{Config.VERSION}")
+        return
+
+    early_master_password = None
+    if _should_prompt_master_password_early():
+        early_master_password = _prompt_master_password_early()
+
+    # Initialize the framework (heavy import intentionally after early master-password prompt).
+    from core.framework.framework import Framework
+    from core.proxy_manager import ProxyManager
+    from core.session import Session
+    from core.output_handler import OutputHandler
+    from interfaces.command_system.command_registry import CommandRegistry
+
     clean_sessions = None
     if getattr(args, "clean_sessions", False):
         clean_sessions = True
     elif getattr(args, "durable_sessions", False):
         clean_sessions = False
     framework = Framework(clean_sessions=clean_sessions)
-
-    # Display the version and exit if requested
-    if args.version:
-        print_info(f"KittySploit v{framework.version}")
-        return
 
     # Check charter acceptance for all modes except --version
     if not framework.check_charter_acceptance():
@@ -240,17 +293,22 @@ def main():
 
     # Unlock master key BEFORE restoring durable sessions / auto-starting listeners
     # (and before Zig install noise), so encrypted host/session fields decrypt cleanly.
-    if not _ensure_encryption_unlocked(framework):
+    if not _ensure_encryption_unlocked(framework, master_password=early_master_password):
         return
     try:
         framework.complete_sensitive_startup()
     except Exception as exc:
         print_warning(f"Post-encryption session restore skipped: {exc}")
 
-    # Avoid startup overhead for autonomous scanning commands: Zig is only
-    # required for specific payload compilation paths and can be checked on-demand.
+    # Zig is only required for payload compilation; check on-demand unless opted in.
     command_name = str(getattr(args, "command", "") or "").lower()
-    skip_zig_startup_check = command_name in ("agent", "scanner")
+    zig_opt_in = os.environ.get("KITTYSPLOIT_STARTUP_ZIG", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    skip_zig_startup_check = command_name in ("agent", "scanner") or not zig_opt_in
     if not skip_zig_startup_check:
         try:
             from core.lib.compiler.zig_installer import install_zig_if_needed
@@ -276,6 +334,8 @@ def main():
 
             scheme = service_scheme(ssl_context)
             print_success(f"Starting RPC server on {scheme}://{args.rpc_host}:{args.rpc_port}...")
+            from interfaces.rpc_server import RpcServer
+
             rpc_server = RpcServer(
                 framework,
                 host=args.rpc_host,
@@ -306,6 +366,8 @@ def main():
             scheme = service_scheme(ssl_context)
             print_success(f"Starting API server on {scheme}://{args.api_host}:{args.api_port}...")
             print_info(f"Cluster node API: {scheme}://{args.api_host}:{args.api_port}/api/node/status")
+            from interfaces.api_server import ApiServer
+
             api_server = ApiServer(
                 framework,
                 host=args.api_host,
@@ -362,6 +424,8 @@ def main():
 
     # Mode CLI interactif
     if not args.module:
+        from interfaces.cli import CLI
+
         quiet = bool(args.quiet)
         auto_started_proxy = False
         proxy_manager = None

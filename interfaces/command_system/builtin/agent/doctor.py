@@ -15,13 +15,42 @@ from interfaces.command_system.builtin.agent.mission_profiles import list_missio
 from interfaces.command_system.builtin.agent.run_store import AgentPathService
 
 
+def _doctor_status(message: str) -> None:
+    try:
+        from core.output_handler import print_status
+
+        print_status(message)
+    except Exception:
+        pass
+
+
+def _doctor_emit_result(name: str, row: Dict[str, Any], *, stream: bool) -> None:
+    if not stream:
+        return
+    try:
+        from core.output_handler import end_progress, print_error, print_success, print_warning
+
+        end_progress()
+        status = bool(row.get("ok"))
+        optional = bool(row.get("optional"))
+        printer = print_success if status else (print_warning if optional else print_error)
+        printer(f"agent doctor {name}: {'ok' if status else 'failed'} {row}")
+    except Exception:
+        pass
+
+
 class AgentDoctor:
     def __init__(self, framework: Any) -> None:
         self.framework = framework
 
-    def run(self) -> Dict[str, Dict[str, Any]]:
+    def run(self, *, show_progress: bool = True) -> Dict[str, Dict[str, Any]]:
+        if show_progress:
+            _doctor_status("Agent doctor: running diagnostics…")
         paths = AgentPathService(self.framework)
         checks: Dict[str, Dict[str, Any]] = {}
+
+        if show_progress:
+            _doctor_status("Agent doctor: runtime dependencies…")
         checks["langgraph"] = {
             "ok": importlib.util.find_spec("langgraph") is not None,
             "optional": True,
@@ -44,6 +73,11 @@ class AgentDoctor:
                 getattr(getattr(self.framework, "scope_manager", None), "enabled", False)
             ),
         }
+        for key in ("langgraph", "requests", "aiohttp", "jsonschema", "scope_manager"):
+            _doctor_emit_result(key, checks[key], stream=show_progress)
+
+        if show_progress:
+            _doctor_status("Agent doctor: agent storage…")
         try:
             paths.ensure()
             probe = paths.root / ".write_probe"
@@ -59,40 +93,79 @@ class AgentDoctor:
             "path": str(paths.root),
             "error": error,
         }
-        catalog = getattr(getattr(self.framework, "module_loader", None), "discover_modules", None)
-        module_count = 0
-        agent_meta_count = 0
-        try:
-            modules = catalog() if callable(catalog) else []
-            module_count = len(modules)
-            for row in modules:
-                info = row.get("__info__", {}) if isinstance(row, dict) else {}
-                agent = info.get("agent") if isinstance(info, dict) else None
-                if isinstance(agent, dict) and agent.get("risk"):
-                    agent_meta_count += 1
-        except Exception:
-            module_count = 0
-        checks["module_catalog"] = {
-            "ok": module_count > 0,
-            "count": module_count,
-            "agent_metadata_count": agent_meta_count,
-        }
+        _doctor_emit_result("storage", checks["storage"], stream=show_progress)
+
+        if show_progress:
+            _doctor_status("Agent doctor: module index…")
+        checks["module_catalog"] = self._check_module_catalog_fast()
+        _doctor_emit_result("module_catalog", checks["module_catalog"], stream=show_progress)
+
         checks["agent_home_env"] = {
             "ok": True,
             "value": os.environ.get("KITTYSPLOIT_AGENT_HOME", ""),
         }
         checks["llm_endpoint_loopback"] = self._check_llm_endpoint()
         checks["agent_schemas"] = self._check_agent_schemas()
-        checks["agent_metadata_compliance"] = self._check_agent_metadata()
+        for key in ("agent_home_env", "llm_endpoint_loopback", "agent_schemas"):
+            _doctor_emit_result(key, checks[key], stream=show_progress)
+
+        if show_progress:
+            _doctor_status("Agent doctor: metadata compliance (scanning modules)…")
+        checks["agent_metadata_compliance"] = self._check_agent_metadata(show_progress=show_progress)
+        _doctor_emit_result("agent_metadata_compliance", checks["agent_metadata_compliance"], stream=show_progress)
+
+        if show_progress:
+            _doctor_status("Agent doctor: mission & operator models…")
         checks["mission_profiles"] = {
             "ok": bool(list_mission_profiles()),
             "count": len(list_mission_profiles()),
         }
         checks["operator_archetypes"] = self._check_operator_archetypes()
+        _doctor_emit_result("mission_profiles", checks["mission_profiles"], stream=show_progress)
+        _doctor_emit_result("operator_archetypes", checks["operator_archetypes"], stream=show_progress)
+
+        if show_progress:
+            _doctor_status("Agent doctor: evidence & context checks…")
         checks["evidence_gate"] = self._check_evidence_gate()
         checks["context_pack"] = self._check_context_pack()
         checks["adjudicate"] = self._check_adjudicate()
+        for key in ("evidence_gate", "context_pack", "adjudicate"):
+            _doctor_emit_result(key, checks[key], stream=show_progress)
         return checks
+
+    def _check_module_catalog_fast(self) -> Dict[str, Any]:
+        module_count = 0
+        agent_meta_count = 0
+        sync = getattr(self.framework, "module_sync_manager", None)
+        if sync is not None:
+            try:
+                stats = sync.get_module_stats() or {}
+                module_count = int(stats.get("total") or 0)
+            except Exception:
+                module_count = 0
+        if module_count <= 0:
+            catalog = getattr(getattr(self.framework, "module_loader", None), "discover_modules", None)
+            try:
+                modules = catalog() if callable(catalog) else []
+                if isinstance(modules, dict):
+                    module_count = len(modules)
+                else:
+                    module_count = len(modules or [])
+                    for row in modules or []:
+                        if not isinstance(row, dict):
+                            continue
+                        info = row.get("__info__", {}) if isinstance(row.get("__info__"), dict) else {}
+                        agent = info.get("agent") if isinstance(info, dict) else None
+                        if isinstance(agent, dict) and agent.get("risk"):
+                            agent_meta_count += 1
+            except Exception:
+                module_count = 0
+        return {
+            "ok": module_count > 0,
+            "count": module_count,
+            "agent_metadata_count": agent_meta_count,
+            "source": "database" if module_count > 0 and sync is not None else "filesystem",
+        }
 
     @staticmethod
     def _check_adjudicate() -> Dict[str, Any]:
@@ -174,8 +247,8 @@ class AgentDoctor:
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:200]}
 
-    def run_json(self) -> Dict[str, Any]:
-        checks = self.run()
+    def run_json(self, *, show_progress: bool = False) -> Dict[str, Any]:
+        checks = self.run(show_progress=show_progress)
         ok = all(bool(row.get("ok")) or bool(row.get("optional")) for row in checks.values())
         return {
             "ok": ok,
@@ -215,10 +288,13 @@ class AgentDoctor:
         ]
         return {"ok": not missing, "missing": missing, "path": str(schema_dir)}
 
-    def _check_agent_metadata(self) -> Dict[str, Any]:
+    def _check_agent_metadata(self, *, show_progress: bool = False) -> Dict[str, Any]:
         from interfaces.command_system.builtin.agent.module_catalog import ModuleCatalogService
 
-        audit = ModuleCatalogService(self.framework).audit_agent_metadata(limit_sample=5)
+        audit = ModuleCatalogService(self.framework).audit_agent_metadata(
+            limit_sample=5,
+            show_progress=show_progress,
+        )
         compliant = int(audit.get("compliant", 0) or 0)
         total = int(audit.get("total_modules", 0) or 0)
         return {

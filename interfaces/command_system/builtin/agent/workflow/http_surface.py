@@ -461,6 +461,33 @@ class HttpSurfaceMixin:
         except Exception:
             return False
 
+    def _proxy_intel_supports_campaign(self, state: AgentState) -> bool:
+        """True when captured proxy traffic gives enough surface to keep scanning."""
+        if not self._has_proxy_request_intel(state):
+            return False
+        kb = state.knowledge_base if isinstance(state.knowledge_base, dict) else {}
+        endpoints = kb.get("discovered_endpoints") or []
+        if len(endpoints) >= 3:
+            return True
+        intel = kb.get("request_intel") if isinstance(kb.get("request_intel"), dict) else {}
+        return len(intel.get("interesting_requests") or []) >= 2
+
+    def _reachability_from_proxy_intel(
+        self,
+        state: AgentState,
+        direct_probe_reason: str,
+    ) -> Tuple[bool, str]:
+        if not self._proxy_intel_supports_campaign(state):
+            return False, direct_probe_reason
+        kb = state.knowledge_base if isinstance(state.knowledge_base, dict) else {}
+        kb["reachability_via_proxy_intel"] = True
+        state.knowledge_base = kb
+        return (
+            True,
+            f"Reachable via KittyProxy intelligence ({len(kb.get('discovered_endpoints') or [])} endpoints); "
+            f"direct probe: {direct_probe_reason}",
+        )
+
     def _merge_http_request_intel_into_kb(self, state: AgentState, summary: Dict[str, Any]) -> None:
         if not isinstance(summary, dict) or not isinstance(state.knowledge_base, dict):
             return
@@ -478,6 +505,7 @@ class HttpSurfaceMixin:
         login_paths = set(kb.get("login_paths", []) or [])
         login_paths.update(str(x) for x in summary.get("login_paths", []) or [] if str(x).startswith("/"))
         kb["login_paths"] = sorted(login_paths)[:40]
+        self._prune_speculative_panel_surfaces(kb)
 
         tech_hints = set(kb.get("tech_hints", []) or [])
         for hint in summary.get("tech_hints", []) or []:
@@ -891,7 +919,11 @@ class HttpSurfaceMixin:
         endpoint_count = len(kb.get("discovered_endpoints", []) or [])
         active_results: List[Dict[str, Any]] = []
 
-        should_active_probe = proxy_flows <= 0 or (shell_mode and endpoint_count < 8)
+        rich_proxy_intel = proxy_flows >= 1 and endpoint_count >= 5
+        should_active_probe = (
+            (proxy_flows <= 0 or (shell_mode and endpoint_count < 8))
+            and not rich_proxy_intel
+        )
         if should_active_probe:
             if proxy_flows <= 0 and getattr(state, "verbose", False):
                 if shell_mode and self._shell_sensitive_probes_allowed(state):
@@ -999,6 +1031,9 @@ class HttpSurfaceMixin:
         module_path: Any,
     ) -> str:
         if state.target_reachable is not False:
+            return ""
+        kb = state.knowledge_base if isinstance(state.knowledge_base, dict) else {}
+        if kb.get("reachability_via_proxy_intel") and self._proxy_intel_supports_campaign(state):
             return ""
         path = str(module_path or "").lower()
         stop_reason = str(state.campaign_stop_reason or "")
@@ -1109,6 +1144,7 @@ class HttpSurfaceMixin:
                 status,
                 body,
                 response_headers=headers,
+                endpoint=path,
             )
             spa_mirror = (
                 bool(baseline_body)
@@ -1178,17 +1214,25 @@ class HttpSurfaceMixin:
 
             # Generic auth-surface inference from redirect/login markers.
             location = str(headers.get("location", "")).lower()
-            if not dead_probe and status in HTTP_REDIRECT_STATUSES and any(token in location for token in AUTH_PATH_MARKERS):
+            loc_path = location.split("?", 1)[0] if location.startswith("/") else location
+            if (
+                not dead_probe
+                and status in HTTP_REDIRECT_STATUSES
+                and HttpRequestIntelligence.path_matches_auth_marker(loc_path)
+            ):
                 risk_signals.add("login_redirect_detected")
-                normalized_location = location.split("?", 1)[0] if location.startswith("/") else "/login"
+                normalized_location = loc_path if location.startswith("/") else "/login"
                 endpoints.add(normalized_location)
                 login_paths.add(normalized_location)
                 tech_hints.add("auth_portal")
             final_path_low = str(final_url_path or "").lower()
             normalized_test_path = str(path).split("?", 1)[0].lower()
             # urlopen follows redirects by default: detect login redirects from final URL too.
-            if not dead_probe and final_path_low and final_path_low != normalized_test_path and any(
-                token in final_path_low for token in AUTH_PATH_MARKERS
+            if (
+                not dead_probe
+                and final_path_low
+                and final_path_low != normalized_test_path
+                and HttpRequestIntelligence.path_matches_auth_marker(final_path_low)
             ):
                 risk_signals.add("login_redirect_detected")
                 risk_signals.add("login_surface_detected")
@@ -1200,15 +1244,20 @@ class HttpSurfaceMixin:
             ):
                 risk_signals.add("login_form_detected")
                 tech_hints.add("auth_portal")
-                if any(token in path for token in AUTH_PATH_MARKERS):
+                if HttpRequestIntelligence.path_matches_auth_marker(path):
                     login_paths.add(path)
             if (
                 not dead_probe
-                and any(token in path for token in AUTH_PATH_MARKERS)
+                and HttpRequestIntelligence.path_matches_auth_marker(path)
                 and status in (200, 301, 302, 401, 403)
             ):
-                risk_signals.add("login_surface_detected")
-                login_paths.add(path)
+                if HttpRequestIntelligence._endpoint_looks_like_panel_root(path):
+                    if HttpRequestIntelligence._panel_probe_is_live(path, status, headers, body):
+                        risk_signals.add("login_surface_detected")
+                        login_paths.add(path)
+                else:
+                    risk_signals.add("login_surface_detected")
+                    login_paths.add(path)
 
             if status in HTTP_STATUS_RISK_SIGNALS:
                 risk_signals.add(f"http_status_{status}")
@@ -1238,6 +1287,7 @@ class HttpSurfaceMixin:
         kb["login_paths"] = sorted(login_paths)[:40]
         kb["risk_signals"] = sorted(risk_signals)
         self._promote_corroborated_web_apps(kb)
+        self._prune_speculative_panel_surfaces(kb)
         state.knowledge_base = kb
 
     def _is_loopback_or_unspecified_host(self, value: str) -> bool:

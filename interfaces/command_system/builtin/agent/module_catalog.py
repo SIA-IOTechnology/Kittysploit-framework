@@ -7,7 +7,7 @@ import ast
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,32 @@ from interfaces.command_system.builtin.agent.agent_module_meta import normalize_
 from interfaces.command_system.builtin.agent.metadata_chain_inference import enrich_agent_metadata
 
 RawModuleMap = Dict[str, str]
+
+
+def _catalog_progress(
+    current: int,
+    total: int,
+    *,
+    label: str,
+    extra: str = "",
+    enabled: bool,
+    interval: int = 200,
+) -> None:
+    if not enabled or total <= 0:
+        return
+    if current != 1 and current < total and current % interval != 0:
+        return
+    try:
+        from core.output_handler import print_progress
+
+        print_progress(
+            current,
+            total,
+            label=label,
+            extra=(extra or "")[:48],
+        )
+    except Exception:
+        pass
 
 
 def _extract_agent_from_info_node(info_node: Any) -> Any:
@@ -86,6 +112,26 @@ class ModuleCatalogService:
         self._inline_module_info = {}
         self._module_catalog_cache = discovered
         return discovered
+
+    def _discover_campaign_catalog_paths(self, expanded: bool = False) -> RawModuleMap:
+        """Scanner-oriented discovery without walking unrelated module trees."""
+        loader = self.framework.module_loader
+        paths: RawModuleMap = {}
+        try:
+            paths.update(loader.discover_modules_scoped("scanner"))
+            paths.update(loader.discover_modules_under_prefix("auxiliary/scanner"))
+        except Exception:
+            return self._get_module_catalog()
+        if expanded:
+            for prefix in EXPANDED_SURFACE_MODULE_PREFIXES:
+                stem = str(prefix or "").strip().strip("/")
+                if not stem:
+                    continue
+                try:
+                    paths.update(loader.discover_modules_under_prefix(stem))
+                except Exception:
+                    continue
+        return paths
 
     def invalidate_module_catalog_cache(self) -> None:
         """Drop cache (e.g. after module tree changes on disk)."""
@@ -195,10 +241,65 @@ class ModuleCatalogService:
         self._agent_meta_cache[key] = ag
         return ag
 
+    def build_campaign_module_row(self, module_path: str) -> Optional[Dict[str, Any]]:
+        """Single campaign-facing module record (metadata + agent block)."""
+        key = str(module_path or "").strip()
+        if not key:
+            return None
+        try:
+            discovered = self._get_module_catalog()
+            file_path = discovered.get(key)
+        except Exception:
+            file_path = None
+        if not file_path:
+            return None
+        static_meta = self.extract_static_module_metadata(file_path)
+        agent = self.get_agent_metadata(key)
+        return {
+            "path": key,
+            "file_path": file_path,
+            "name": static_meta.get("name") or key,
+            "description": static_meta.get("description", ""),
+            "author": static_meta.get("author", ""),
+            "tags": static_meta.get("tags", []),
+            "modules": static_meta.get("modules", []),
+            "severity": static_meta.get("severity", ""),
+            "agent": agent,
+        }
+
+    def enrich_campaign_pool(
+        self,
+        pool: List[Dict[str, Any]],
+        *,
+        framework: Any,
+        kb: Mapping[str, Any],
+        tech_hints: Optional[Sequence[str]] = None,
+        expanded: bool = False,
+        index_limit: int = 28,
+    ) -> List[Dict[str, Any]]:
+        from interfaces.command_system.builtin.agent.campaign_shortlist import (
+            build_kb_search_query,
+            merge_index_paths_into_pool,
+            paths_from_index_search,
+        )
+
+        query = build_kb_search_query(kb if isinstance(kb, Mapping) else {}, tech_hints)
+        if not query:
+            return list(pool or [])
+        paths = paths_from_index_search(framework, query, limit=index_limit)
+        if not paths:
+            return list(pool or [])
+        return merge_index_paths_into_pool(
+            pool or [],
+            paths,
+            self,
+            expanded=expanded,
+        )
+
     def discover_campaign_modules(self, expanded: bool = False) -> List[Dict[str, Any]]:
         modules = []
         try:
-            discovered = self._get_module_catalog()
+            discovered = self._discover_campaign_catalog_paths(expanded=expanded)
             for module_path, file_path in discovered.items():
                 in_core = (
                     module_path.startswith("scanner/")
@@ -226,16 +327,37 @@ class ModuleCatalogService:
             return []
         return sorted(modules, key=lambda row: row["path"])
 
-    def audit_agent_metadata(self, *, limit_sample: int = 12) -> Dict[str, Any]:
+    def audit_agent_metadata(
+        self,
+        *,
+        limit_sample: int = 12,
+        show_progress: bool = False,
+    ) -> Dict[str, Any]:
         from interfaces.command_system.builtin.agent.metadata_chain_inference import chain_is_empty
         from interfaces.command_system.builtin.agent.metadata_linter import lint_agent_block
 
+        if show_progress:
+            try:
+                from core.output_handler import print_status
+
+                print_status("Indexing modules for metadata audit…")
+            except Exception:
+                pass
         discovered = self._get_module_catalog()
         rows: List[Dict[str, Any]] = []
         compliant = partial = missing = 0
         chain_ready = 0
         by_risk: Dict[str, int] = {}
-        for module_path in sorted(discovered):
+        paths = sorted(discovered)
+        total = len(paths)
+        for idx, module_path in enumerate(paths, start=1):
+            _catalog_progress(
+                idx,
+                total,
+                label="Metadata audit",
+                extra=module_path,
+                enabled=show_progress,
+            )
             file_path = discovered.get(module_path, "")
             static_meta = self.extract_static_module_metadata(file_path) if file_path else {}
             static_agent = static_meta.get("agent")
@@ -287,7 +409,7 @@ class ModuleCatalogService:
             "non_compliant_count": len(rows),
         }
 
-    def build_module_capability_catalog(self) -> Dict[str, Any]:
+    def build_module_capability_catalog(self, *, show_progress: bool = False) -> Dict[str, Any]:
         catalog = {
             "total_modules": 0,
             "by_family": {},
@@ -297,10 +419,27 @@ class ModuleCatalogService:
             "modules": [],
         }
         try:
+            if show_progress:
+                try:
+                    from core.output_handler import print_status
+
+                    print_status("Building agent module capability catalog…")
+                except Exception:
+                    pass
             discovered = self._get_module_catalog()
             catalog["total_modules"] = len(discovered)
             module_rows: List[Dict[str, Any]] = []
-            for module_path, file_path in discovered.items():
+            items = list(discovered.items())
+            total = len(items)
+            for idx, (module_path, file_path) in enumerate(items, start=1):
+                _catalog_progress(
+                    idx,
+                    total,
+                    label="Module catalog",
+                    extra=module_path,
+                    enabled=show_progress,
+                    interval=250,
+                )
                 family = str(module_path).split("/")[0] if "/" in str(module_path) else "other"
                 static_meta = self.extract_static_module_metadata(file_path)
                 agent = self.get_agent_metadata(module_path)

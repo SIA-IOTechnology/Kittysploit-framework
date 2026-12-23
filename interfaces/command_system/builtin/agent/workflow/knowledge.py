@@ -25,6 +25,70 @@ class KnowledgeMixin:
                     return True
         return False
 
+    def _panel_fingerprint_blob(self, knowledge_base: Dict[str, Any]) -> str:
+        fingerprint_blobs = " ".join(
+            str(row.get("body") or "")
+            for row in (knowledge_base.get("fingerprint_bodies") or [])
+            if isinstance(row, dict)
+        ).lower()
+        return " ".join(
+            [
+                fingerprint_blobs,
+                " ".join(str(x) for x in (knowledge_base.get("fingerprint_trace") or [])),
+                json.dumps(knowledge_base.get("request_intel") or {}, default=str)[:8000],
+            ]
+        ).lower()
+
+    def _prune_speculative_panel_surfaces(self, knowledge_base: Dict[str, Any]) -> None:
+        """Drop co-located panel paths/hints that only came from blind probes (302 to home, etc.)."""
+        if not isinstance(knowledge_base, dict):
+            return
+        blob = self._panel_fingerprint_blob(knowledge_base)
+        pma_content = any(
+            tok in blob for tok in ("phpmyadmin", "pmahomme", "pma_", "db_structure.php")
+        )
+        rc_content = any(tok in blob for tok in ("roundcube", "rcube_", "roundcube webmail"))
+
+        def _path_prefix(path: str, prefixes: Tuple[str, ...]) -> bool:
+            norm = HttpRequestIntelligence._normalized_path(path)
+            for prefix in prefixes:
+                if norm == prefix or norm.startswith(prefix + "/"):
+                    return True
+            return False
+
+        pma_prefixes = ("/phpmyadmin", "/pma", "/mysql", "/db")
+        rc_prefixes = ("/roundcube", "/webmail", "/mail", "/rc")
+
+        login_paths = [
+            p
+            for p in (knowledge_base.get("login_paths", []) or [])
+            if isinstance(p, str)
+            and (
+                not HttpRequestIntelligence._endpoint_looks_like_panel_root(p)
+                or (_path_prefix(p, pma_prefixes) and pma_content)
+                or (_path_prefix(p, rc_prefixes) and rc_content)
+            )
+        ]
+        knowledge_base["login_paths"] = sorted(set(login_paths))[:40]
+
+        endpoints = [
+            e
+            for e in (knowledge_base.get("discovered_endpoints", []) or [])
+            if isinstance(e, str)
+            and (
+                not HttpRequestIntelligence._endpoint_looks_like_panel_root(e)
+                or (_path_prefix(e, pma_prefixes) and pma_content)
+                or (_path_prefix(e, rc_prefixes) and rc_content)
+            )
+        ]
+        knowledge_base["discovered_endpoints"] = sorted(set(endpoints))[:300]
+
+        risk = set(knowledge_base.get("risk_signals", []) or [])
+        if not knowledge_base.get("login_paths"):
+            risk.discard("login_surface_detected")
+            risk.discard("login_redirect_detected")
+        knowledge_base["risk_signals"] = sorted(risk)
+
     def _floor_tech_confidence(self, knowledge_base: Dict[str, Any], tech_key: str, floor: float) -> None:
         if not isinstance(knowledge_base, dict) or not tech_key:
             return
@@ -151,6 +215,7 @@ class KnowledgeMixin:
         knowledge_base["tech_hints"] = sorted(hints)
         knowledge_base["login_paths"] = sorted(login_paths)[:40]
         knowledge_base["discovered_endpoints"] = sorted(endpoint_set)[:300]
+        self._prune_speculative_panel_surfaces(knowledge_base)
 
     def _result_has_exploit_link(self, result: dict) -> bool:
         if not isinstance(result, dict):
@@ -884,6 +949,7 @@ class KnowledgeMixin:
         specializations,
         *,
         phase: str = "",
+        state: Any = None,
     ):
         if not isinstance(knowledge_base, dict):
             return
@@ -1341,6 +1407,18 @@ class KnowledgeMixin:
             knowledge_base,
             [r for r in (results or []) if isinstance(r, dict)],
         )
+        try:
+            from core.playbooks.coverage import invalidate_playbook_planner_cache
+
+            invalidate_playbook_planner_cache(knowledge_base)
+        except Exception:
+            pass
+        try:
+            from interfaces.command_system.builtin.agent.plan_recalc import sync_plan_recalc
+
+            sync_plan_recalc(knowledge_base, state=state)
+        except Exception:
+            pass
 
     def _select_best_login_path(self, knowledge_base):
         return self._auth_ops.select_best_login_path(knowledge_base)

@@ -78,3 +78,27 @@ def score_rules(blob: str, rules: Sequence[Tuple[int, Tuple[str, ...]]]) -> int:
 def score_tech_hints_in_blob(blob: str, tech_hints: Sequence[str], weight: int = 4) -> int:
     """Each hint that appears in blob adds ``weight`` (matches prior per-hint scoring)."""
     return weight * sum(1 for h in tech_hints if h and h in blob)
+
+
+def heuristic_agent_score_delta(
+    module: Dict[str, Any],
+    kb: Dict[str, Any],
+    tech_hints: Sequence[str],
+) -> Optional[float]:
+    """
+    Planner ``agent`` metadata adjustment for legacy integer ranking.
+
+    Returns ``None`` when the module has no planner metadata (no change).
+    Returns ``-1.0`` when prerequisites fail (caller should skip the module).
+    Otherwise returns a bounded positive bonus.
+    """
+    from interfaces.command_system.builtin.agent.module_state_match import compute_generic_module_score
+
+    if not isinstance(kb, dict):
+        return None
+    generic = compute_generic_module_score(module, kb, set(tech_hints or []), set())
+    if generic is None:
+        return None
+    if generic < 0:
+        return -1.0
+    return min(2.5, float(generic) * 4.0)

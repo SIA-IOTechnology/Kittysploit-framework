@@ -26,7 +26,7 @@ _INSTRUCTION = (
     "You are the lead operator of an authorized penetration test. "
     "Choose the next checks from CANDIDATES only. "
     "Prefer modules that match OBSERVED technology and CAMPAIGN_GOAL. "
-    "Drop generic CVE scanners that do not fit the stack. "
+    "Drop generic CVE scanners that do not fit OBSERVED technology or requires_tech on candidates. "
     "If a login, upload, or known product is already confirmed, prefer the shortest path "
     "to a verified finding or session over more fingerprinting. "
     "Reply with JSON keys selected_paths (array of candidate paths, best first) and rationale (string). "
@@ -73,23 +73,42 @@ def _remote_opt_in(endpoint: str) -> bool:
     return bool(host) and host not in {"127.0.0.1", "::1", "localhost"}
 
 
+def _candidate_for_llm(row: Mapping[str, Any]) -> Dict[str, Any]:
+    path = str(row.get("path") or "")
+    agent = row.get("agent") if isinstance(row.get("agent"), dict) else {}
+    requires = agent.get("requires") if isinstance(agent.get("requires"), dict) else {}
+    desc = str(row.get("description") or "").strip()
+    tags = row.get("tags") if isinstance(row.get("tags"), (list, tuple)) else []
+    return {
+        "path": path,
+        "name": str(row.get("name") or path.rsplit("/", 1)[-1]),
+        "tags": [str(t) for t in tags[:5] if str(t).strip()],
+        "risk": str(agent.get("risk") or ""),
+        "requires_tech": [str(t) for t in (requires.get("tech_hints_any") or [])[:5]],
+        "summary": desc[:140],
+    }
+
+
 def _observation(state: Any, pool: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     kb = state.knowledge_base if isinstance(getattr(state, "knowledge_base", None), dict) else {}
     hints = [str(item) for item in (kb.get("tech_hints") or [])][:12]
+    signals = [str(item) for item in (kb.get("risk_signals") or [])][:10]
+    services = [str(item) for item in (kb.get("identified_services") or [])][:8]
     executed = [str(item) for item in (getattr(state, "executed_actions", None) or [])][-8:]
     candidates = []
     for row in list(pool)[:16]:
+        if not isinstance(row, dict):
+            continue
         path = str(row.get("path") or "")
         if not path:
             continue
-        candidates.append({
-            "path": path,
-            "name": str(row.get("name") or path.rsplit("/", 1)[-1]),
-        })
+        candidates.append(_candidate_for_llm(row))
     return {
         "campaign_goal": str(getattr(state, "campaign_goal", "") or ""),
         "phase": str(getattr(state, "current_phase", "") or ""),
         "observed_tech": hints,
+        "risk_signals": signals,
+        "identified_services": services,
         "recent_actions": executed,
         "candidates": candidates,
     }

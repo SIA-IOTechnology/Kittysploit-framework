@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 import requests
 import urllib3
 
+from interfaces.command_system.builtin.agent.agent_constants import AUTH_PATH_MARKERS
 from interfaces.command_system.builtin.agent.network_budget import consume_network_request
 from interfaces.command_system.builtin.agent.runtime_policy import (
     MUTATING_HTTP_METHODS,
@@ -155,6 +156,30 @@ COLOCATED_PANEL_PROBE_PATHS: Tuple[str, ...] = (
     "/roundcube/",
     "/mail/",
     "/rc/",
+)
+
+# Roots we probe for co-located panels — require body/redirect proof, not path name alone.
+PANEL_ROOT_PREFIXES: Tuple[str, ...] = (
+    "/phpmyadmin",
+    "/pma",
+    "/roundcube",
+    "/webmail",
+    "/mail",
+    "/rc",
+    "/mysql",
+    "/db",
+)
+
+PANEL_BODY_MARKERS: Tuple[str, ...] = (
+    "pmahomme",
+    "pma_username",
+    "pma_password",
+    "db_structure.php",
+    "roundcube",
+    "rcversion",
+    "roundcubemail",
+    "_task=mail",
+    "rcmloginuser",
 )
 
 # Config leak / admin / debug paths — only with obtain-shell or --shell-hunter
@@ -784,6 +809,7 @@ class HttpRequestIntelligence:
             response_body,
             response_content_type=_header_value(response_headers, "Content-Type"),
             response_headers=response_headers,
+            endpoint=endpoint,
         )
         tech_hints = [] if dead else list(self._infer_tech_hints(url, {}, response_headers, "", response_body))
         risk_signals, reasons = self._classify_request(
@@ -1103,6 +1129,7 @@ class HttpRequestIntelligence:
             response_body,
             response_content_type=content_type,
             response_headers=res_headers,
+            endpoint=endpoint,
         )
 
         params = self._extract_params(url, method, req_headers, body_b64, response_b64)
@@ -1267,14 +1294,16 @@ class HttpRequestIntelligence:
         request_body: str,
         response_body: str,
     ) -> Iterable[str]:
-        blob = " ".join([
-            url,
+        url_low = str(url or "").lower()
+        body_blob = " ".join([
             str(request_headers),
             str(response_headers),
             request_body[:3000],
             response_body[:12000],
         ]).lower()
+        blob = f"{url_low} {body_blob}"
         hints = set()
+        panel_hints_need_body = frozenset({"phpmyadmin", "roundcube"})
         token_map = {
             "angular": ("ng-version", "ng-app", "ng-controller", "_ngcontent-", "angular.min.js", "platform-browser", "zone.js"),
             "api": ("/api/", "application/json", "openapi", "swagger", "graphql"),
@@ -1308,7 +1337,8 @@ class HttpRequestIntelligence:
             "wordpress": ("wp-content", "wp-includes", "wp-json", "wordpress", "wp-login.php"),
         }
         for hint, markers in token_map.items():
-            if any(marker in blob for marker in markers):
+            target = body_blob if hint in panel_hints_need_body else blob
+            if any(marker in target for marker in markers):
                 hints.add(hint)
 
         react_markers = (
@@ -1382,6 +1412,91 @@ class HttpRequestIntelligence:
         return collapsed in {"/", ""}
 
     @classmethod
+    def _normalized_path(cls, endpoint: str) -> str:
+        path = str(endpoint or "").split("?", 1)[0].strip().lower()
+        if not path:
+            return "/"
+        if not path.startswith("/"):
+            path = "/" + path
+        collapsed = "/" + "/".join(part for part in path.split("/") if part)
+        return collapsed.rstrip("/") or "/"
+
+    @classmethod
+    def _endpoint_looks_like_panel_root(cls, endpoint: str) -> bool:
+        path = cls._normalized_path(endpoint)
+        for prefix in PANEL_ROOT_PREFIXES:
+            if path == prefix or path.startswith(prefix + "/"):
+                return True
+        return False
+
+    @classmethod
+    def _location_path(cls, location: str) -> str:
+        raw = str(location or "").strip()
+        if not raw:
+            return ""
+        if raw.startswith("http://") or raw.startswith("https://"):
+            return cls._normalized_path(urlparse(raw).path or "/")
+        return cls._normalized_path(raw)
+
+    @classmethod
+    def _redirect_confirms_panel(cls, endpoint: str, location: str) -> bool:
+        ep = cls._normalized_path(endpoint)
+        loc = cls._location_path(location)
+        if not loc:
+            return False
+        for prefix in PANEL_ROOT_PREFIXES:
+            if ep == prefix or ep.startswith(prefix + "/"):
+                if loc == prefix or loc.startswith(prefix + "/"):
+                    return True
+        return False
+
+    @classmethod
+    def _panel_fingerprint_in_blob(cls, blob: str) -> bool:
+        low = str(blob or "").lower()
+        return any(marker in low for marker in PANEL_BODY_MARKERS)
+
+    @classmethod
+    def _panel_probe_is_live(
+        cls,
+        endpoint: str,
+        status_code: int,
+        response_headers: Mapping[str, str],
+        response_body: str,
+    ) -> bool:
+        if not cls._endpoint_looks_like_panel_root(endpoint):
+            return True
+        status = int(status_code or 0)
+        body = str(response_body or "")
+        headers = response_headers or {}
+        if status in (401, 403):
+            return True
+        if status == 200 and cls._panel_fingerprint_in_blob(body):
+            return True
+        if status in {301, 302, 303, 307, 308}:
+            location = _header_value(headers, "Location")
+            if cls._redirect_confirms_panel(endpoint, location):
+                return True
+            if cls._panel_fingerprint_in_blob(body):
+                return True
+            return False
+        return False
+
+    @staticmethod
+    def path_matches_auth_marker(path: str) -> bool:
+        """Auth path tokens without ``admin`` matching inside ``phpMyAdmin``."""
+        low = str(path or "").lower().split("?", 1)[0]
+        if not low:
+            return False
+        for token in AUTH_PATH_MARKERS:
+            if token == "admin":
+                if re.search(r"(?:^|/)admin(?:/|$|\.|-)", low) and "phpmyadmin" not in low:
+                    return True
+                continue
+            if token in low:
+                return True
+        return False
+
+    @classmethod
     def _is_empty_redirect_noise(
         cls,
         status_code: int,
@@ -1422,12 +1537,21 @@ class HttpRequestIntelligence:
         *,
         response_content_type: str = "",
         response_headers: Optional[Dict[str, str]] = None,
+        endpoint: str = "",
     ) -> bool:
         """True when a path probe missed (hard 404/410, soft-404, or empty redirect noise)."""
         if cls._is_hard_missing_status(status_code):
             return True
         if cls._looks_like_soft_404(status_code, response_body):
             return True
+        if endpoint and cls._endpoint_looks_like_panel_root(endpoint):
+            if not cls._panel_probe_is_live(
+                endpoint,
+                status_code,
+                response_headers or {},
+                response_body,
+            ):
+                return True
         if cls._is_empty_redirect_noise(
             status_code,
             response_body,
@@ -1503,6 +1627,7 @@ class HttpRequestIntelligence:
             response_body,
             response_content_type=response_content_type,
             response_headers=response_headers,
+            endpoint=endpoint,
         )
 
         if method not in SAFE_REPLAY_METHODS:
@@ -1514,24 +1639,19 @@ class HttpRequestIntelligence:
         # Path-only surfaces require a live response. Blind /api /swagger /admin probes
         # that return 404 must not pollute interesting_requests or risk_signals.
         if not dead:
-            if self._endpoint_has_auth_token(low_endpoint) or param_set.intersection(AUTH_TOKENS):
+            panel_auth = (
+                self._endpoint_looks_like_panel_root(low_endpoint)
+                and self._panel_probe_is_live(
+                    low_endpoint,
+                    status_code,
+                    response_headers,
+                    response_body,
+                )
+            )
+            generic_auth = self._endpoint_has_auth_token(low_endpoint) or param_set.intersection(AUTH_TOKENS)
+            if panel_auth or generic_auth:
                 reasons.append("authentication surface")
                 signals.add("login_surface_detected")
-            # Also mark live phpMyAdmin / Roundcube panel roots as auth surfaces.
-            if any(
-                tok in low_endpoint.split("?", 1)[0]
-                for tok in (
-                    "/phpmyadmin",
-                    "/pma/",
-                    "/roundcube",
-                    "/webmail/",
-                    "/mail/",
-                    "/wp-login.php",
-                )
-            ):
-                if "authentication surface" not in reasons:
-                    reasons.append("authentication surface")
-                    signals.add("login_surface_detected")
             if any(p in IDOR_PARAM_TOKENS or p.endswith("_id") or p.endswith("id") for p in param_set):
                 reasons.append("object-id parameter")
                 signals.add("idor_candidate_params")

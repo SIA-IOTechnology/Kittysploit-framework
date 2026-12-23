@@ -28,9 +28,11 @@ from core.framework.runtime.pipeline import Pipeline, PipelineStepType
 from core.framework.runtime.hot_reload import HotReloadManager
 from core.tor_manager import TorManager
 from core.interactive_input_manager import InteractiveInputManager
+import logging
 import os
 import importlib.util
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -149,6 +151,7 @@ class Framework:
         # Initialize module loader with sync manager
         self.module_loader = ModuleLoader(sync_manager=self.module_sync_manager)
         self.module_sync_manager.module_loader = self.module_loader
+        self._bootstrap_module_index_async()
         
         # Initialize NOP manager
         self.nops = NopManager()
@@ -797,6 +800,22 @@ class Framework:
             # Types de modules supportés
             module_types = ['exploits', 'auxiliary', 'payloads', 'encoders', 'transforms', 'listeners', 'backdoors', 'prestage', 'workflow', 'docker_environment', 'environments', 'post', 'scanner', 'shortcut', 'analysis']
             counts = {}
+
+            fast_banner = os.environ.get("KITTYSPLOIT_FAST_BANNER", "1").strip().lower() not in (
+                "0",
+                "false",
+                "no",
+                "off",
+            )
+            if fast_banner and getattr(self, "module_loader", None):
+                discover_counts = self._count_modules_from_discover()
+                if discover_counts:
+                    counts.update(discover_counts)
+                    if hasattr(self, "plugin_manager") and self.plugin_manager:
+                        plugin_count = len(self.plugin_manager.list_plugins())
+                        if plugin_count > 0:
+                            counts["plugins"] = plugin_count
+                    return self._normalize_module_count_keys(counts)
             
             # Récupérer les comptages depuis la base de données
             session = self.get_db_session()
@@ -834,6 +853,51 @@ class Framework:
             self.output_handler.print_error(f"Erreur lors du comptage des modules par type: {str(e)}")
             return {}
     
+    def _count_modules_from_discover(self) -> Dict[str, int]:
+        """
+        Count modules by top-level path prefix using one cached discover_modules() pass.
+        Matches banner totals from filesystem walks without re-walking each type directory.
+        """
+        loader = getattr(self, "module_loader", None)
+        if not loader:
+            return {}
+        try:
+            discovered = loader.discover_modules()
+        except Exception:
+            return {}
+        if not discovered:
+            return {}
+
+        top_alias = {
+            "docker_environments": "docker_environment",
+            "environments": "docker_environment",
+        }
+        allowed_tops = {
+            "exploits",
+            "auxiliary",
+            "payloads",
+            "encoders",
+            "transforms",
+            "listeners",
+            "backdoors",
+            "prestage",
+            "workflow",
+            "docker_environments",
+            "environments",
+            "post",
+            "scanner",
+            "shortcut",
+            "analysis",
+        }
+        counts: Dict[str, int] = {}
+        for path in discovered:
+            top = str(path or "").split("/", 1)[0]
+            if top not in allowed_tops:
+                continue
+            key = top_alias.get(top, top)
+            counts[key] = counts.get(key, 0) + 1
+        return counts
+
     def _normalize_module_count_keys(self, counts: Dict[str, int]) -> Dict[str, int]:
         normalized = dict(counts or {})
         legacy_transform_total = 0
@@ -1667,6 +1731,43 @@ class Framework:
                 self.output_handler.print_warning(f"Could not save Tor configuration: {e}")
     
     # Module Synchronization Methods
+
+    def _bootstrap_module_index_async(self) -> None:
+        """Populate the workspace module index in the background when empty."""
+        if os.environ.get("KITTYSPLOIT_SKIP_AUTO_SYNC", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            return
+        try:
+            stats = self.module_sync_manager.get_module_stats()
+            if int(stats.get("total") or 0) > 0:
+                return
+        except Exception:
+            return
+
+        def _run() -> None:
+            try:
+                from core.output_handler import print_status, print_success
+
+                print_status(
+                    "Module index empty — indexing modules in the background "
+                    "(sync now for a blocking full sync)…"
+                )
+                self.module_sync_manager.sync_modules(force=True)
+                total = int(self.module_sync_manager.get_module_stats().get("total") or 0)
+                if total > 0:
+                    print_success(f"Module index ready ({total} modules)")
+            except Exception as exc:
+                logging.debug("Background module index bootstrap failed: %s", exc)
+
+        threading.Thread(
+            target=_run,
+            daemon=True,
+            name="kitty-module-index-bootstrap",
+        ).start()
     
     def start_module_sync(self, interval: int = 300):
         """Start background module synchronization"""

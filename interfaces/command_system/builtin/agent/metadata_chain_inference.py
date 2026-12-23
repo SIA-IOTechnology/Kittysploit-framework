@@ -1007,12 +1007,63 @@ def infer_chain_metadata(
     return normalize_chain_block({})
 
 
+_PRODUCT_CVE_HINTS: Sequence[Tuple[str, str]] = (
+    ("wordpress", "wordpress"),
+    ("wp_", "wordpress"),
+    ("drupal", "drupal"),
+    ("joomla", "joomla"),
+    ("magento", "magento"),
+    ("shopify", "shopify"),
+    ("nextjs", "nextjs"),
+    ("strapi", "strapi"),
+    ("laravel", "laravel"),
+    ("django", "django"),
+    ("spring", "spring"),
+    ("citrix", "citrix"),
+    ("netscaler", "citrix"),
+    ("confluence", "confluence"),
+    ("jira", "jira"),
+    ("gitlab", "gitlab"),
+    ("jenkins", "jenkins"),
+    ("grafana", "grafana"),
+    ("kubernetes", "kubernetes"),
+    ("vmware", "vmware"),
+    ("fortinet", "fortinet"),
+    ("paloalto", "paloalto"),
+    ("coldfusion", "coldfusion"),
+    ("sharepoint", "sharepoint"),
+    ("exchange", "exchange"),
+)
+
+
+def _infer_product_cve_requires(path: str) -> Optional[Dict[str, Any]]:
+    """Non-detector CVE modules should not run without a matching stack hint."""
+    low = str(path or "").strip().lower()
+    if "cve_" not in low and "cve-" not in low:
+        return None
+    leaf = low.rsplit("/", 1)[-1]
+    if leaf.endswith("_detect") or leaf.endswith("_detect.py") or "_detect" in leaf:
+        return None
+    if any(token in leaf for token in ("_detect", "detect_", "scanner", "fingerprint")):
+        return None
+    for needle, hint in _PRODUCT_CVE_HINTS:
+        if needle in low:
+            return {
+                "tech_hints_any": [hint],
+                "confidence_min": {hint: 0.35},
+            }
+    return None
+
+
 def infer_requires_metadata(
     module_path: str,
     info: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     path = str(module_path or "").strip().lower()
     blob = f"{path} {_tags_blob(info)}"
+    product_req = _infer_product_cve_requires(path)
+    if product_req:
+        return product_req
     for pattern, _chain, requires in _CHAIN_RULES:
         if requires and (pattern.search(path) or pattern.search(blob.replace(" ", "/"))):
             return dict(requires)

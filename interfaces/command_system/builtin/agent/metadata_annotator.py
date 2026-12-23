@@ -28,6 +28,31 @@ DEFAULT_FAMILIES: Sequence[str] = (
     "post",
 )
 
+# Core HTTP modules the agent baseline/opportunistic planner touches every day.
+PRIORITY_HTTP_AGENT_PATHS: Tuple[str, ...] = (
+    "scanner/http/wordpress_detect",
+    "scanner/http/drupal_detect",
+    "scanner/http/joomla_detect",
+    "scanner/http/graphql_detect",
+    "scanner/http/swagger_detect",
+    "scanner/http/server_banner_detect",
+    "scanner/http/robots_txt_detect",
+    "scanner/http/security_headers_detect",
+    "scanner/http/sensitive_files_detect",
+    "auxiliary/scanner/http/login_page_detector",
+    "auxiliary/scanner/http/simple_login_scanner",
+    "auxiliary/scanner/http/crawler",
+    "auxiliary/scanner/http/sqli_engine",
+    "auxiliary/scanner/http/xss_scanner",
+    "auxiliary/scanner/http/lfi_fuzzer",
+    "auxiliary/scanner/http/ssrf_scanner",
+    "auxiliary/scanner/http/api_fuzzer",
+    "auxiliary/scanner/http/wp_plugin_scanner",
+    "auxiliary/scanner/http/wordpress_enum_user",
+    "auxiliary/scanner/http/drupal_scanner",
+    "auxiliary/scanner/http/joomla_scanner",
+)
+
 PRODUCES_BY_FAMILY: Dict[str, List[str]] = {
     "scanner": ["tech_hints", "risk_signals", "endpoints"],
     "auxiliary/scanner": ["tech_hints", "risk_signals", "endpoints", "params"],
@@ -387,7 +412,15 @@ def _filter_discovered(
     *,
     families: Iterable[str] = (),
     prefixes: Iterable[str] = (),
+    exact_paths: Iterable[str] = (),
 ) -> Dict[str, str]:
+    path_list = tuple(str(p).strip() for p in exact_paths if str(p).strip())
+    if path_list:
+        return {
+            path: discovered[path]
+            for path in path_list
+            if path in discovered
+        }
     prefix_list = tuple(prefixes)
     family_list = tuple(families)
     if prefix_list:
@@ -411,10 +444,16 @@ def upgrade_catalog(
     *,
     families: Iterable[str] = DEFAULT_FAMILIES,
     prefixes: Iterable[str] = (),
+    exact_paths: Iterable[str] = (),
     dry_run: bool = True,
     limit: int = 0,
 ) -> Dict[str, Any]:
-    filtered = _filter_discovered(discovered, families=families, prefixes=prefixes)
+    filtered = _filter_discovered(
+        discovered,
+        families=families,
+        prefixes=prefixes,
+        exact_paths=exact_paths,
+    )
     prefix_list = tuple(prefixes)
     family_list = tuple(families)
     updated = skipped = errors = 0
@@ -451,16 +490,52 @@ def upgrade_catalog(
     }
 
 
+def annotate_priority_http_catalog(
+    discovered: Dict[str, str],
+    extract_info: Any,
+    *,
+    dry_run: bool = True,
+) -> Dict[str, Any]:
+    return annotate_catalog(
+        discovered,
+        extract_info,
+        exact_paths=PRIORITY_HTTP_AGENT_PATHS,
+        dry_run=dry_run,
+        limit=0,
+    )
+
+
+def upgrade_priority_http_catalog(
+    discovered: Dict[str, str],
+    extract_info: Any,
+    *,
+    dry_run: bool = True,
+) -> Dict[str, Any]:
+    return upgrade_catalog(
+        discovered,
+        extract_info,
+        exact_paths=PRIORITY_HTTP_AGENT_PATHS,
+        dry_run=dry_run,
+        limit=0,
+    )
+
+
 def annotate_catalog(
     discovered: Dict[str, str],
     extract_info: Any,
     *,
     families: Iterable[str] = DEFAULT_FAMILIES,
     prefixes: Iterable[str] = (),
+    exact_paths: Iterable[str] = (),
     dry_run: bool = True,
     limit: int = 0,
 ) -> Dict[str, Any]:
-    filtered = _filter_discovered(discovered, families=families, prefixes=prefixes)
+    filtered = _filter_discovered(
+        discovered,
+        families=families,
+        prefixes=prefixes,
+        exact_paths=exact_paths,
+    )
     prefix_list = tuple(prefixes)
     family_list = tuple(families)
     updated = skipped = errors = 0

@@ -50,7 +50,10 @@ class Module(Scanner, Tcp_scanner_client):
                 ],
                 'consumes_capabilities': [],
                 'option_bindings': {},
-                'suggested_followups': [],
+                'suggested_followups': [
+                    'auxiliary/scanner/imap/imap_enum',
+                    'auxiliary/scanner/imap/imap_tls_audit',
+                ],
             },
         },
     }

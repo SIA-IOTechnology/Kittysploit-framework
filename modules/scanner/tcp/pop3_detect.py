@@ -50,7 +50,10 @@ class Module(Scanner, Tcp_scanner_client):
                 ],
                 'consumes_capabilities': [],
                 'option_bindings': {},
-                'suggested_followups': [],
+                'suggested_followups': [
+                    'auxiliary/scanner/pop3/pop3_enum',
+                    'auxiliary/scanner/pop3/pop3_stls_audit',
+                ],
             },
         },
         'references': ['https://nmap.org/nsedoc/scripts/pop3-ntlm-info.html'],

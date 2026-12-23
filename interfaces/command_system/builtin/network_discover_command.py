@@ -21,6 +21,7 @@ from core.utils.service_fingerprint import (
     fingerprint_services,
     format_service_label,
 )
+from lib.network.host_classifier import Host_classifier
 
 
 class _AddressSpan:
@@ -53,6 +54,16 @@ class _AddressSpan:
 
 class NetworkDiscoverCommand(BaseCommand):
     """Command to discover hosts on the network"""
+
+    # Delegate to Host_classifier without mixing BaseCommand (ABC) + BaseModule metaclasses.
+    merge_host = staticmethod(Host_classifier.merge_host)
+    skip_ipv4 = staticmethod(Host_classifier.skip_ipv4)
+    filter_hosts = staticmethod(Host_classifier.filter_hosts)
+    enrich_device_types = staticmethod(Host_classifier.enrich_device_types)
+    format_method_tags = staticmethod(Host_classifier.format_method_tags)
+    method_tags = staticmethod(Host_classifier.method_tags)
+    mac_is_locally_administered = staticmethod(Host_classifier.mac_is_locally_administered)
+    iter_host_addresses = staticmethod(Host_classifier.iter_host_addresses)
     
     def __init__(self, framework=None, session=None, output_handler=None):
         """Initialize the command and load OUI database"""
@@ -89,55 +100,54 @@ class NetworkDiscoverCommand(BaseCommand):
         return 'Unknown'
     
     def _merge_host_data(self, existing_host, new_host):
-        """Merge new host data into existing host data, preserving MAC addresses"""
-        merged = existing_host.copy()
-        
-        # Preserve MAC address if it exists and is not Unknown
-        if existing_host.get('mac') and existing_host.get('mac') != 'Unknown':
-            merged['mac'] = existing_host['mac']
-        elif new_host.get('mac') and new_host.get('mac') != 'Unknown':
-            merged['mac'] = new_host['mac']
-        
-        # Merge hostname (prefer non-Unknown)
-        if new_host.get('hostname') and new_host.get('hostname') != 'Unknown':
-            merged['hostname'] = new_host['hostname']
-        elif not merged.get('hostname') or merged.get('hostname') == 'Unknown':
-            merged['hostname'] = existing_host.get('hostname', 'Unknown')
-        
-        # Merge services (combine lists)
-        existing_services = list(existing_host.get('services', []))
-        new_services = list(new_host.get('services', []))
-        merged['services'] = sorted(set(existing_services) | set(new_services))
+        return self.merge_host(existing_host, new_host)
 
-        existing_fingerprints = {
-            (f.get('protocol'), f.get('port')): f
-            for f in existing_host.get('service_fingerprints', [])
-            if isinstance(f, dict) and f.get('port') is not None
-        }
-        for fingerprint in new_host.get('service_fingerprints', []):
-            if not isinstance(fingerprint, dict) or fingerprint.get('port') is None:
+    def _merge_hosts_dict(self, hosts, new_hosts):
+        for ip, host_data in (new_hosts or {}).items():
+            if self.skip_ipv4(ip):
                 continue
-            key = (fingerprint.get('protocol'), fingerprint.get('port'))
-            existing_fingerprints[key] = fingerprint
-        merged['service_fingerprints'] = sorted(
-            existing_fingerprints.values(),
-            key=lambda item: (item.get('protocol', ''), int(item.get('port', 0))),
-        )
+            if ip in hosts:
+                hosts[ip] = self._merge_host_data(hosts[ip], host_data)
+            else:
+                hosts[ip] = host_data
 
-        existing_modules = set(existing_host.get('suggested_modules', []))
-        new_modules = set(new_host.get('suggested_modules', []))
-        merged['suggested_modules'] = sorted(existing_modules | new_modules)
-        
-        # Merge methods (combine)
-        existing_method = existing_host.get('method', '')
-        new_method = new_host.get('method', '')
-        if existing_method and new_method and existing_method != new_method:
-            merged['method'] = f"{existing_method}, {new_method}"
-        else:
-            merged['method'] = new_method or existing_method
-        
-        return merged
-    
+    def _scan_address_list(self, network):
+        cached = getattr(self, "_scan_address_list_cache", None)
+        if cached is not None:
+            return cached
+        self._scan_address_list_cache = self.iter_host_addresses(network)
+        return self._scan_address_list_cache
+
+    def _reverse_dns(self, ip, timeout=1.0):
+        old = socket.getdefaulttimeout()
+        try:
+            socket.setdefaulttimeout(float(timeout))
+            name, _, _ = socket.gethostbyaddr(str(ip))
+            return str(name).rstrip(".")
+        except Exception:
+            return None
+        finally:
+            socket.setdefaulttimeout(old)
+
+    def _resolve_hostnames(self, hosts, options):
+        if not hosts:
+            return hosts
+        timeout = min(float(options.get("timeout", 1)), 2.0)
+
+        def work(ip_host):
+            ip, host = ip_host
+            if host.get("hostname") not in (None, "", "Unknown", "mDNS Device"):
+                return ip, None
+            name = self._reverse_dns(ip, timeout=timeout)
+            return ip, name
+
+        with ThreadPoolExecutor(max_workers=min(options.get("threads", 50), 30)) as executor:
+            futures = [executor.submit(work, item) for item in hosts.items()]
+            for future in as_completed(futures):
+                ip, name = future.result()
+                if name:
+                    hosts[ip]["hostname"] = name
+        return hosts
     @property
     def name(self) -> str:
         return "network_discover"
@@ -165,6 +175,10 @@ This command discovers hosts on the network using multiple discovery techniques:
     - NetBIOS discovery
     - mDNS/Bonjour discovery
     - Service fingerprinting (banner grab) with suggested KittySploit modules
+    - Heuristic device type (router, Windows host, printer, etc.) in results
+
+When --method all (default), TCP/UDP/NetBIOS run only on hosts already seen via
+ARP or ping (faster on /24). Use --method tcp alone to port-scan the whole range.
 
 Options:
     --range <network>     Network range to scan (e.g., 192.168.1.0/24)
@@ -206,13 +220,19 @@ Note: Some methods require elevated privileges (sudo/Administrator).
             
             print_info(f"Starting network discovery on {network}")
             print_info(f"Method: {options['method']}, Threads: {options['threads']}, Timeout: {options['timeout']}s")
+            scan_count = len(self.iter_host_addresses(network))
+            print_info(f"Scanning {scan_count} host addresses (excluding network/broadcast)")
             print_info("=" * 80)
-            
-            # Discover hosts
+
+            self._scan_address_list_cache = None
             hosts = self._discover_hosts(network, options)
+            hosts = self.filter_hosts(hosts)
+            hosts = self._resolve_hostnames(hosts, options)
 
             if options.get('fingerprint', True):
                 hosts = self._enrich_with_fingerprints(hosts, options)
+
+            self.enrich_device_types(hosts)
             
             # Display results
             self._display_results(hosts, network)
@@ -396,74 +416,64 @@ Note: Some methods require elevated privileges (sudo/Administrator).
         """Discover hosts using specified methods"""
         hosts = {}
         method = options['method']
-        
+        active_targets = None
+
         if method == 'all' or method == 'arp':
             print_info("Performing ARP scan...")
-            arp_hosts = self._arp_scan(network, options)
-            # Merge ARP hosts intelligently
-            for ip, host_data in arp_hosts.items():
-                if ip in hosts:
-                    hosts[ip] = self._merge_host_data(hosts[ip], host_data)
-                else:
-                    hosts[ip] = host_data
-        
+            self._merge_hosts_dict(hosts, self._arp_scan(network, options))
+
         if method == 'all' or method == 'ping':
             print_info("Performing ICMP ping sweep...")
-            ping_hosts = self._ping_sweep(network, options)
-            # Merge ping hosts intelligently (preserve MAC from ARP)
-            for ip, host_data in ping_hosts.items():
-                if ip in hosts:
-                    hosts[ip] = self._merge_host_data(hosts[ip], host_data)
-                else:
-                    hosts[ip] = host_data
-        
+            self._merge_hosts_dict(hosts, self._ping_sweep(network, options))
+
+        if method == 'all':
+            active_targets = sorted(hosts.keys(), key=lambda x: int(ipaddress.ip_address(x)))
+            if active_targets:
+                print_info(
+                    f"TCP/UDP/NetBIOS limited to {len(active_targets)} live host(s) "
+                    "(ARP/PING); use --method tcp for a full-subnet port sweep"
+                )
+
         if method == 'all' or method == 'tcp':
             print_info("Performing TCP port scan...")
-            tcp_hosts = self._tcp_scan(network, options)
-            # Merge TCP hosts intelligently (preserve MAC from ARP)
-            for ip, host_data in tcp_hosts.items():
-                if ip in hosts:
-                    hosts[ip] = self._merge_host_data(hosts[ip], host_data)
-                else:
-                    hosts[ip] = host_data
-        
+            targets = active_targets if method == 'all' else None
+            self._merge_hosts_dict(hosts, self._tcp_scan(network, options, targets=targets))
+
         if method == 'all' or method == 'udp':
             print_info("Performing UDP scan...")
-            udp_hosts = self._udp_scan(network, options)
-            # Merge UDP hosts intelligently (preserve MAC from ARP)
-            for ip, host_data in udp_hosts.items():
-                if ip in hosts:
-                    hosts[ip] = self._merge_host_data(hosts[ip], host_data)
-                else:
-                    hosts[ip] = host_data
-        
+            targets = active_targets if method == 'all' else None
+            self._merge_hosts_dict(hosts, self._udp_scan(network, options, targets=targets))
+
         if method == 'all' or method == 'netbios':
             print_info("Performing NetBIOS discovery...")
-            netbios_hosts = self._netbios_scan(network, options)
-            # Merge NetBIOS hosts intelligently (preserve MAC from ARP)
-            for ip, host_data in netbios_hosts.items():
-                if ip in hosts:
-                    hosts[ip] = self._merge_host_data(hosts[ip], host_data)
-                else:
-                    hosts[ip] = host_data
-        
+            targets = active_targets if method == 'all' else None
+            self._merge_hosts_dict(hosts, self._netbios_scan(network, options, targets=targets))
+
         if method == 'all' or method == 'mdns':
             print_info("Performing mDNS/Bonjour discovery...")
-            mdns_hosts = self._mdns_scan(network, options)
-            # Merge mDNS hosts intelligently (preserve MAC from ARP)
-            for ip, host_data in mdns_hosts.items():
-                if ip in hosts:
-                    hosts[ip] = self._merge_host_data(hosts[ip], host_data)
-                else:
-                    hosts[ip] = host_data
-        
-        # Add vendor information for all hosts with MAC addresses
-        for ip in hosts:
-            if hosts[ip].get('mac') and hosts[ip].get('mac') != 'Unknown':
-                vendor = self._get_mac_vendor(hosts[ip]['mac'])
+            self._merge_hosts_dict(hosts, self._mdns_scan(network, options))
+
+        for ip in list(hosts.keys()):
+            mac = hosts[ip].get('mac')
+            if mac and mac != 'Unknown':
+                vendor = self._get_mac_vendor(mac)
+                if vendor == 'Unknown' and self.mac_is_locally_administered(mac):
+                    vendor = 'Private (LAA MAC)'
                 hosts[ip]['vendor'] = vendor
-        
+
         return hosts
+
+    def _fingerprint_host(self, ip, host, timeout):
+        services = host.get('services') or []
+        if not services:
+            return ip, host
+        fingerprints, suggested = fingerprint_services(ip, services, timeout=timeout)
+        if fingerprints:
+            host['service_fingerprints'] = fingerprints
+            host['services'] = [format_service_label(item) for item in fingerprints]
+        if suggested:
+            host['suggested_modules'] = suggested
+        return ip, host
 
     def _enrich_with_fingerprints(self, hosts, options):
         """Fingerprint open services and attach suggested KittySploit modules."""
@@ -472,17 +482,17 @@ Note: Some methods require elevated privileges (sudo/Administrator).
 
         print_info("Fingerprinting open services and suggesting modules...")
         timeout = float(options.get('timeout', 1))
+        workers = min(int(options.get('threads', 50)), max(len(hosts), 1), 24)
 
-        for ip, host in hosts.items():
-            services = host.get('services') or []
-            if not services:
-                continue
-            fingerprints, suggested = fingerprint_services(ip, services, timeout=timeout)
-            if fingerprints:
-                host['service_fingerprints'] = fingerprints
-                host['services'] = [format_service_label(item) for item in fingerprints]
-            if suggested:
-                host['suggested_modules'] = suggested
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = {
+                executor.submit(self._fingerprint_host, ip, host, timeout): ip
+                for ip, host in hosts.items()
+                if host.get('services')
+            }
+            for future in as_completed(futures):
+                ip, host = future.result()
+                hosts[ip] = host
 
         return hosts
     
@@ -519,7 +529,8 @@ Note: Some methods require elevated privileges (sudo/Administrator).
                                         'mac': mac,
                                         'hostname': 'Unknown',
                                         'services': [],
-                                        'method': 'ARP'
+                                        'method': 'ARP',
+                                        'methods': ['ARP'],
                                     }
                             except Exception as e:
                                 continue
@@ -540,7 +551,8 @@ Note: Some methods require elevated privileges (sudo/Administrator).
                                         'mac': mac,
                                         'hostname': hostname,
                                         'services': [],
-                                        'method': 'ARP'
+                                        'method': 'ARP',
+                                        'methods': ['ARP'],
                                     }
                             except:
                                 continue
@@ -569,7 +581,9 @@ Note: Some methods require elevated privileges (sudo/Administrator).
             return None
         
         with ThreadPoolExecutor(max_workers=options['threads']) as executor:
-            futures = {executor.submit(ping_host, str(ip)): ip for ip in network.hosts()}
+            futures = {
+                executor.submit(ping_host, str(ip)): ip for ip in self._scan_address_list(network)
+            }
             
             for future in as_completed(futures):
                 result = future.result()
@@ -579,15 +593,22 @@ Note: Some methods require elevated privileges (sudo/Administrator).
                         'mac': 'Unknown',
                         'hostname': 'Unknown',
                         'services': [],
-                        'method': 'PING'
+                        'method': 'PING',
+                        'methods': ['PING'],
                     }
         
         return hosts
     
-    def _tcp_scan(self, network, options):
+    def _tcp_scan(self, network, options, targets=None):
         """Perform TCP port scan"""
         hosts = {}
-        common_ports = [21, 22, 23, 25, 53, 80, 110, 135, 139, 143, 443, 993, 995, 3389, 5432, 5900, 8080]
+        common_ports = [
+            21, 22, 23, 25, 53, 80, 110, 135, 139, 143, 445, 443, 993, 995, 3389, 5432, 5900, 8080,
+        ]
+        if targets is not None:
+            ip_list = [ipaddress.ip_address(ip) for ip in targets if not self.skip_ipv4(ip)]
+        else:
+            ip_list = self._scan_address_list(network)
         
         def scan_host(ip):
             open_ports = []
@@ -607,8 +628,8 @@ Note: Some methods require elevated privileges (sudo/Administrator).
             return None, []
         
         with ThreadPoolExecutor(max_workers=options['threads']) as executor:
-            futures = {executor.submit(scan_host, ip): ip for ip in network.hosts()}
-            
+            futures = {executor.submit(scan_host, ip): ip for ip in ip_list}
+
             for future in as_completed(futures):
                 ip, ports = future.result()
                 if ip:
@@ -617,12 +638,13 @@ Note: Some methods require elevated privileges (sudo/Administrator).
                         'mac': 'Unknown',
                         'hostname': 'Unknown',
                         'services': [f"tcp/{port}" for port in ports],
-                        'method': 'TCP'
+                        'method': 'TCP',
+                        'methods': ['TCP'],
                     }
-        
+
         return hosts
     
-    def _udp_scan(self, network, options):
+    def _udp_scan(self, network, options, targets=None):
         """Perform UDP scan"""
         hosts = {}
         common_ports = [53, 67, 68, 69, 123, 135, 137, 138, 161, 162, 500, 514, 520, 631, 1434]
@@ -645,9 +667,14 @@ Note: Some methods require elevated privileges (sudo/Administrator).
                 return str(ip), open_ports
             return None, []
         
+        if targets is not None:
+            ip_list = [ipaddress.ip_address(ip) for ip in targets if not self.skip_ipv4(ip)]
+        else:
+            ip_list = self._scan_address_list(network)
+
         with ThreadPoolExecutor(max_workers=options['threads']) as executor:
-            futures = {executor.submit(scan_host, ip): ip for ip in network.hosts()}
-            
+            futures = {executor.submit(scan_host, ip): ip for ip in ip_list}
+
             for future in as_completed(futures):
                 ip, ports = future.result()
                 if ip:
@@ -656,12 +683,13 @@ Note: Some methods require elevated privileges (sudo/Administrator).
                         'mac': 'Unknown',
                         'hostname': 'Unknown',
                         'services': [f"udp/{port}" for port in ports],
-                        'method': 'UDP'
+                        'method': 'UDP',
+                        'methods': ['UDP'],
                     }
-        
+
         return hosts
     
-    def _netbios_scan(self, network, options):
+    def _netbios_scan(self, network, options, targets=None):
         """Perform NetBIOS scan"""
         hosts = {}
         
@@ -689,9 +717,14 @@ Note: Some methods require elevated privileges (sudo/Administrator).
             
             return None, None
         
+        if targets is not None:
+            ip_list = [ipaddress.ip_address(ip) for ip in targets if not self.skip_ipv4(ip)]
+        else:
+            ip_list = self._scan_address_list(network)
+
         with ThreadPoolExecutor(max_workers=options['threads']) as executor:
-            futures = {executor.submit(scan_host, ip): ip for ip in network.hosts()}
-            
+            futures = {executor.submit(scan_host, ip): ip for ip in ip_list}
+
             for future in as_completed(futures):
                 ip, hostname = future.result()
                 if ip:
@@ -700,9 +733,10 @@ Note: Some methods require elevated privileges (sudo/Administrator).
                         'mac': 'Unknown',
                         'hostname': hostname or 'Unknown',
                         'services': ['netbios/137'],
-                        'method': 'NetBIOS'
+                        'method': 'NetBIOS',
+                        'methods': ['NetBIOS'],
                     }
-        
+
         return hosts
     
     def _mdns_scan(self, network, options):
@@ -748,46 +782,52 @@ Note: Some methods require elevated privileges (sudo/Administrator).
             return
         
         print_success(f"Discovered {len(hosts)} hosts on {network}")
-        print_info("=" * 120)
-        print_info(
-            f"{'IP Address':<15} {'MAC Address':<17} {'Vendor':<22} "
-            f"{'Hostname':<18} {'Services':<28} {'Method'}"
-        )
-        print_info("-" * 120)
-        
+        print_info("=" * 100)
+
         for ip, info in sorted(hosts.items(), key=lambda x: ipaddress.ip_address(x[0])):
-            if info.get('service_fingerprints'):
-                services = ', '.join(format_service_label(item) for item in info['service_fingerprints'][:2])
-            else:
-                services = ', '.join(info['services'][:2])
-            if len(info.get('services', [])) > 2:
-                services += f" (+{len(info['services'])-2} more)"
-            
             vendor = info.get('vendor', 'Unknown')
-            if len(vendor) > 21:
-                vendor = vendor[:18] + "..."
-            
+            dtype = info.get('device_type', 'Unknown')
+            hostname = info.get('hostname', 'Unknown')
+            methods = self.format_method_tags(info)
+            mac = info.get('mac', 'Unknown')
+
             print_info(
-                f"{info['ip']:<15} {info['mac']:<17} {vendor:<22} "
-                f"{info['hostname']:<18} {services:<28} {info['method']}"
+                f"{info['ip']}  type={dtype}  vendor={vendor}  "
+                f"hostname={hostname}  methods={methods}"
             )
+            if mac and mac != 'Unknown':
+                print_info(f"  mac: {mac}")
+            hint = info.get('device_hint')
+            if hint:
+                print_info(f"  hint: {hint}")
+
+            if info.get('service_fingerprints'):
+                services = ', '.join(format_service_label(item) for item in info['service_fingerprints'])
+            else:
+                services = ', '.join(str(s) for s in info.get('services') or [])
+            if services:
+                print_info(f"  services: {services}")
 
             suggested = info.get('suggested_modules') or []
             if suggested:
-                modules = ', '.join(suggested[:3])
-                if len(suggested) > 3:
-                    modules += f" (+{len(suggested) - 3} more)"
-                print_info(f"  -> suggested modules: {modules}")
-        
-        print_info("=" * 120)
+                print_info(f"  suggested_modules: {', '.join(suggested)}")
+            print_info("")
+
+        print_info("=" * 100)
         print_info(f"Total: {len(hosts)} hosts discovered")
-        
-        # Summary by method
-        methods = {}
+
+        by_type: dict[str, int] = {}
+        by_method: dict[str, int] = {}
         for info in hosts.values():
-            method = info['method']
-            methods[method] = methods.get(method, 0) + 1
-        
-        print_info("\nDiscovery summary:")
-        for method, count in methods.items():
-            print_info(f"  {method}: {count} hosts")
+            dtype = info.get('device_type', 'Unknown')
+            by_type[dtype] = by_type.get(dtype, 0) + 1
+            for tag in self.method_tags(info):
+                by_method[tag] = by_method.get(tag, 0) + 1
+
+        print_info("By device type:")
+        for dtype, count in sorted(by_type.items(), key=lambda item: (-item[1], item[0])):
+            print_info(f"  {dtype}: {count}")
+
+        print_info("By discovery method (a host may be counted in several methods):")
+        for method, count in sorted(by_method.items(), key=lambda item: (-item[1], item[0])):
+            print_info(f"  {method}: {count}")

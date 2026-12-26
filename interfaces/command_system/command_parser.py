@@ -8,6 +8,7 @@ Similar to ModuleArgumentParser but adapted for the new command system
 
 import argparse
 import shlex
+import sys
 from typing import List
 
 from core.utils.exceptions import KittyException
@@ -24,6 +25,9 @@ def split_command_line(command_line: str) -> List[str]:
     if not text:
         return []
     try:
+        # posix=True treats backslash as escape (breaks C:\Users\... on Windows).
+        if sys.platform == "win32":
+            return shlex.split(text, posix=False)
         return shlex.split(text)
     except ValueError:
         return text.split()

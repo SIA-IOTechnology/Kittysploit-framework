@@ -60,7 +60,7 @@ class HelpCommand(BaseCommand):
             'network_discover', 'myip', 'http', 'proxy', 'debug_proxy', 'scanner', 'tor'
         ],
         'Development & Tools': [
-            'edit', 'generate', 'new', 'detection_pack', 'api_import', 'pattern', 'syscall', 'compatible_payloads', 'doctor', 'inventory', 'attack', 'lab'
+            'edit', 'generate', 'new', 'detection_pack', 'api_import', 'pattern', 'pe_analyze', 'browser_lab', 'syscall', 'compatible_payloads', 'doctor', 'inventory', 'attack', 'lab'
         ],
         'Jobs & Background': [
             'jobs'

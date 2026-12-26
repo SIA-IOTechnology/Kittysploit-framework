@@ -139,7 +139,7 @@ Options:
     --protocol PROTO     Filter by scanner family folder (http, ssh, cassandra, …)
     --tags TAG1,TAG2     Filter by tags (comma-separated, e.g., ssh,apache)
     --port PORT          Specify target port (overrides URL port)
-    --scan-ports         Enable automatic port scanning (default: enabled if no filters)
+    --scan-ports         Also scan common host ports (default off when -u uses http:// or https://)
     --no-scan-ports      Disable automatic port scanning
     --auto-exploit       Automatically launch exploit modules after vulnerability detection
     --threads N          Number of concurrent threads (default: 24)
@@ -165,6 +165,12 @@ Commands:
 
 By default only low-noise checks run (HTTP methods, security/headers, banners,
 non-HTTP services). Product/panel fingerprints are opt-in.
+
+When the target URL includes http:// or https://, the scan stays on that scheme
+and port only (no FTP/SSH/MySQL sweep). Add --scan-ports to widen to other open
+ports on the host; use --all or --tags wordpress for the full WordPress catalog
+after stack confirmation.
+
 Stack gating skips WordPress/Joomla/Drupal/Next.js/React modules when the
 target shows no evidence of that stack (saves requests/time; use --no-stack-gate
 to disable).
@@ -247,6 +253,9 @@ Examples:
                     print_error(f"Module '{options['module']}' not found")
                     return False
             
+            url_scoped = bool(target_info.get("url_scoped"))
+            options["url_scoped"] = url_scoped
+
             # Filter by protocol/tags if specified
             if options.get('protocol') or options.get('tags'):
                 modules = self._filter_modules(modules, options.get('protocol'), options.get('tags'))
@@ -260,11 +269,23 @@ Examples:
                     if not modules:
                         print_warning(f"No modules available for port {target_info['port']} with specified filters")
                         return False
-            
+
             # If no protocol/module/tags specified, auto-scan ports and filter modules
             elif not options.get('protocol') and not options.get('module') and not options.get('tags'):
+                if url_scoped and not options.get("scan_ports_explicit"):
+                    port = int(target_info["port"])
+                    target_info["open_ports"] = [port]
+                    modules = self._apply_url_scope(modules, target_info)
+                    print_info(
+                        f"URL-scoped scan: {target_info.get('scheme')}://"
+                        f"{target_info['hostname']}:{port} (HTTP surface only; "
+                        f"--scan-ports for full host discovery)"
+                    )
+                    if not modules:
+                        print_warning("No HTTP scanner modules for this URL scope")
+                        return False
                 # Auto-scan ports by default (unless explicitly disabled with --no-scan-ports)
-                if options.get('scan_ports', True):  # Default to True if not explicitly set
+                elif options.get('scan_ports', True):  # Default to True if not explicitly set
                     print_info("Scanning ports to detect services...")
                     scan_result = self._scan_ports(target_info['hostname'], target_info.get('port'))
                     open_ports = scan_result.get("open_ports", [])
@@ -445,25 +466,39 @@ Examples:
                         )
 
                         wp_catalog_n = len(wordpress_modules_from_catalog(http_catalog))
-                        modules = augment_wordpress_scan_modules(
-                            modules, http_catalog, options
+                        widen_wp = options.get("all") or (
+                            options.get("tags")
+                            and "wordpress"
+                            in {str(t).lower() for t in (options.get("tags") or [])}
                         )
-                        from lib.scanner.wordpress_surface import is_wordpress_scan_module
+                        if widen_wp or not options.get("url_scoped"):
+                            modules = augment_wordpress_scan_modules(
+                                modules, http_catalog, options
+                            )
+                            from lib.scanner.wordpress_surface import is_wordpress_scan_module
 
-                        wp_active = sum(
-                            1 for m in modules if is_wordpress_scan_module(m)
-                        )
-                        print_info(
-                            f"WordPress confirmé: {wp_active} module(s) WordPress "
-                            f"({wp_catalog_n} dans le catalogue, {len(modules)} au total)"
-                        )
+                            wp_active = sum(
+                                1 for m in modules if is_wordpress_scan_module(m)
+                            )
+                            print_info(
+                                f"WordPress confirmé: {wp_active} module(s) WordPress "
+                                f"({wp_catalog_n} dans le catalogue, {len(modules)} au total)"
+                            )
+                        else:
+                            print_info(
+                                "WordPress confirmé: surface scan only on this URL "
+                                "(use --all or --tags wordpress for full WP catalog)"
+                            )
                     if not modules:
                         print_warning("No modules left after stack gating")
                         return False
                     print_info(f"Running {len(modules)} module(s) after stack gate")
 
                 open_ports = list(target_info.get("open_ports") or [])
-                if any(int(p) in (22, 2222, 2223) for p in open_ports):
+                if (
+                    not target_info.get("url_scoped")
+                    and any(int(p) in (22, 2222, 2223) for p in open_ports)
+                ):
                     from lib.scanner.ssh_surface import augment_ssh_scan_modules
 
                     before_ssh = len(modules)
@@ -616,6 +651,7 @@ Examples:
             'tags': None,
             'port': None,
             'scan_ports': True,  # Default: auto-scan ports if no filters
+            'scan_ports_explicit': False,
             'auto_exploit': False,  # Auto-launch exploits after detection
             'threads': DEFAULT_SCANNER_THREADS,
             'prefetch_threads': None,
@@ -676,9 +712,11 @@ Examples:
                     i += 1
             elif arg == '--scan-ports':
                 options['scan_ports'] = True
+                options['scan_ports_explicit'] = True
                 i += 1
             elif arg == '--no-scan-ports':
                 options['scan_ports'] = False
+                options['scan_ports_explicit'] = True
                 i += 1
             elif arg == '--auto-exploit':
                 options['auto_exploit'] = True
@@ -793,7 +831,8 @@ Examples:
                     'port': port,
                     'scheme': scheme,
                     'path': path,
-                    'url': target
+                    'url': target,
+                    'url_scoped': True,
                 }
             # Try hostname:port format
             elif ':' in target and not target.startswith('http'):
@@ -937,6 +976,25 @@ Examples:
                     break
         
         return filtered
+
+    def _apply_url_scope(
+        self,
+        modules: List[Dict[str, Any]],
+        target_info: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """When -u uses http(s)://, keep only HTTP/cloud scanners for that port."""
+        if not target_info.get("url_scoped"):
+            return modules
+        scheme = str(target_info.get("scheme") or "").lower()
+        if scheme not in ("http", "https"):
+            return modules
+        allowed = ("scanner/http/", "scanner/cloud/")
+        scoped = [
+            m
+            for m in modules
+            if str(m.get("path") or "").startswith(allowed)
+        ]
+        return scoped
     
     def _scan_ports(
         self,
@@ -1247,6 +1305,9 @@ Examples:
         executed against ``target_info['port']`` (often 80 by default), which breaks
         non-HTTP scanners like MySQL/Redis/SMB.
         """
+        if target_info.get("url_scoped") and target_info.get("port"):
+            return int(target_info["port"])
+
         open_ports = target_info.get('open_ports') or []
         configured_port = target_info.get('port')
         if not open_ports:

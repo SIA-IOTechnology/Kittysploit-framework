@@ -894,11 +894,14 @@ class HttpSurfaceMixin:
             state.knowledge_base = kb
 
         proxy_enabled = bool(getattr(state, "proxy_flows", True))
+        kb_pre = state.knowledge_base if isinstance(state.knowledge_base, dict) else {}
+        bundle_flows = kb_pre.get("mission_bundle_flows") if isinstance(kb_pre.get("mission_bundle_flows"), list) else None
         if proxy_enabled:
             summary = self._http_intel.collect_from_proxy(
                 state.target_info or {},
                 limit=max(0, int(getattr(state, "proxy_flow_limit", 40) or 0)),
                 include_auth_context=bool(getattr(state, "reuse_proxy_auth", False)),
+                extra_flows=bundle_flows,
             )
             if not isinstance(summary, dict):
                 summary = self._http_intel.empty_summary(enabled=True)

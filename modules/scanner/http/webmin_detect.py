@@ -41,7 +41,10 @@ class Module(Scanner, Http_client):
         'chain':         {'produces_capabilities': [{'capability': 'admin_surface', 'from_detail': ''}],
          'consumes_capabilities': [],
          'option_bindings': {},
-         'suggested_followups': []},
+         'suggested_followups': [
+             'scanner/http/webmin_cve_2026_156569_detect',
+             'scanner/http/cve_2019_15107_detect',
+         ]},
     },
     }
 

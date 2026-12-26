@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>KittyMission Replay</title>
+  <link rel="stylesheet" href="replay.css">
+  <script src="replay.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div>
+        <p class="product"><span aria-hidden="true">◈</span> KittyMission</p>
+        <h1>Mission Replay</h1>
+        <p id="source"></p>
+      </div>
+      <div class="imports">
+        <label class="button">Import audit<input id="audit-file" type="file" accept=".jsonl,.ndjson"></label>
+        <label class="button primary">Import KittyProxy JSON<input id="proxy-file" type="file" accept=".json,application/json"></label>
+        <button id="demo" type="button">Reset demo</button>
+      </div>
+    </header>
+    <p id="message" role="status" hidden></p>
+    <div class="workspace">
+      <section class="panel map-panel" aria-labelledby="map-title">
+        <header class="panel-header">
+          <h2 id="map-title">Observed services</h2>
+          <output id="service-count"></output>
+        </header>
+        <div class="map">
+          <div class="hub">KittyProxy capture</div>
+          <p id="map-empty" hidden>No HTTP services observed at this point.</p>
+          <ul id="services" aria-label="Observed HTTP services"></ul>
+        </div>
+      </section>
+      <section class="panel evidence" aria-labelledby="evidence-title">
+        <header class="panel-header">
+          <h2 id="evidence-title">Event inspector</h2>
+          <span id="event-source"></span>
+        </header>
+        <div class="evidence-content">
+          <p id="event-time"></p>
+          <h3 id="event-title"></h3>
+          <p id="event-detail"></p>
+          <div id="http-evidence" hidden>
+            <h4>Request</h4>
+            <pre id="request"></pre>
+            <h4>Response</h4>
+            <pre id="response"></pre>
+            <p class="privacy">Header values and payloads are hidden. URL query values and unrecognized path segments are masked.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="panel timeline" aria-labelledby="timeline-title">
+      <header class="panel-header">
+        <h2 id="timeline-title">Timeline</h2>
+        <output id="position" for="seek"></output>
+      </header>
+      <div class="transport">
+        <button id="play" class="primary" type="button">Play</button>
+        <button id="prev" type="button" aria-label="Previous event">←</button>
+        <button id="next" type="button" aria-label="Next event">→</button>
+        <input id="seek" type="range" min="0" max="0" value="0" aria-label="Recorded event">
+      </div>
+      <ol id="events" aria-label="Events near the playhead"></ol>
+    </section>
+  </main>
+</body>
+</html>

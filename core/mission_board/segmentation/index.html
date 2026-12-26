@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Kubernetes Segmentation</title>
+  <link rel="stylesheet" href="segmentation.css">
+  <script src="model.js" defer></script>
+  <script src="viewer.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div>
+        <p class="product">KittySploit</p>
+        <h1>Kubernetes Segmentation</h1>
+        <p id="snapshot-name"></p>
+      </div>
+      <div class="actions">
+        <label class="button primary">Import snapshot<input id="snapshot" type="file" accept=".json,application/json"></label>
+        <button id="demo" type="button">Reset demo</button>
+      </div>
+    </header>
+    <p id="message" role="status" hidden></p>
+    <section class="panel controls" aria-label="Connection">
+      <label>Source namespace<select id="namespace"></select></label>
+      <label>Source pod<select id="source"></select></label>
+      <label>Protocol<select id="protocol"><option>TCP</option><option>UDP</option><option>SCTP</option></select></label>
+      <label>Destination port<input id="port" type="number" value="443" min="1" max="65535" required></label>
+    </section>
+    <div class="workspace">
+      <section class="panel" aria-labelledby="map-title">
+        <header class="panel-header">
+          <h2 id="map-title">Pod connections</h2>
+          <p id="counts" aria-live="polite"></p>
+        </header>
+        <div class="map" id="map">
+          <div class="anchor"><span>Source</span><strong id="anchor"></strong></div>
+          <ul id="destinations"></ul>
+          <p id="map-note" hidden></p>
+        </div>
+      </section>
+      <div class="side">
+        <section class="panel simulation" aria-labelledby="simulation-title">
+          <h2 id="simulation-title">Simulate removing a rule</h2>
+          <label>Policy<select id="policy"></select></label>
+          <label>Rule<select id="rule"></select></label>
+          <div class="actions">
+            <button type="button" class="primary" id="simulate" aria-pressed="false">Remove virtually</button>
+            <button type="button" id="restore" hidden>Restore rule</button>
+          </div>
+          <p id="impact" aria-live="polite"></p>
+        </section>
+        <section class="panel detail" aria-labelledby="detail-title">
+          <h2 id="detail-title">Connection details</h2>
+          <div id="detail"></div>
+        </section>
+      </div>
+    </div>
+    <footer>Estimates for new pod-to-pod connections under standard NetworkPolicy semantics. Cluster-specific policies, Services, NAT and live reachability are outside this model.</footer>
+  </main>
+</body>
+</html>

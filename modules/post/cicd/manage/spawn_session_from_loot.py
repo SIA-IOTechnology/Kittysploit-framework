@@ -50,7 +50,7 @@ class Module(Post):
         "gitlab",
         "Platform to authenticate as",
         False,
-        choices=["gitlab", "github", "jenkins"],
+        choices=["gitlab", "github", "jenkins", "bitbucket", "azure_devops"],
     )
     token = OptString("", "Override token (skip loot parsing)", False)
     loot_path = OptString("", "Loot JSON/text path relative to output dir", False)

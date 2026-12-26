@@ -8,8 +8,13 @@ Basic PE file analysis functionality
 
 import struct
 import os
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Set
+
 from core.output_handler import print_info, print_success, print_error, print_warning
+from core.lib.disassembler import Instruction, ROPGadgetFinder, x86Disassembler
+
+_IMAGE_DIRECTORY_ENTRY_IMPORT = 1
+_SUPPORTED_MACHINES = frozenset({0x014C, 0x8664})  # i386, AMD64
 
 class PEHeader:
     """PE Header parser"""
@@ -55,8 +60,10 @@ class PEHeader:
             self.is_pe32_plus = self.magic == 0x20b  # PE32+
             
             if self.is_pe32_plus:
-                # PE32+ header
-                self.address_of_entry_point = struct.unpack('<Q', data[opt_header_offset+16:opt_header_offset+24])[0]
+                # PE32+ optional header (AddressOfEntryPoint is RVA, 4 bytes)
+                self.address_of_entry_point = struct.unpack(
+                    "<I", data[opt_header_offset + 16 : opt_header_offset + 20]
+                )[0]
                 self.image_base = struct.unpack('<Q', data[opt_header_offset+24:opt_header_offset+32])[0]
                 self.section_alignment = struct.unpack('<I', data[opt_header_offset+32:opt_header_offset+36])[0]
                 self.file_alignment = struct.unpack('<I', data[opt_header_offset+36:opt_header_offset+40])[0]
@@ -93,6 +100,152 @@ class PESection:
 
 class PEAnalyzer:
     """PE Binary Analyzer"""
+
+    @staticmethod
+    def _load_file(file_path: str) -> Optional[Tuple[bytes, PEHeader, List[PESection]]]:
+        if not os.path.exists(file_path):
+            print_error(f"File not found: {file_path}")
+            return None
+        with open(file_path, "rb") as f:
+            data = f.read()
+        if len(data) < 64:
+            print_error("File too small to be a valid PE")
+            return None
+        try:
+            pe_header = PEHeader(data)
+        except ValueError as exc:
+            print_error(f"Invalid PE header: {exc}")
+            return None
+        sections: List[PESection] = []
+        section_offset = pe_header.e_lfanew + 4 + 20 + pe_header.size_of_optional_header
+        for i in range(pe_header.number_of_sections):
+            try:
+                sections.append(PESection(data, section_offset + (i * 40)))
+            except Exception as exc:
+                print_warning(f"Failed to parse section {i}: {exc}")
+        return data, pe_header, sections
+
+    @staticmethod
+    def _rva_to_offset(sections: List[PESection], rva: int) -> Optional[int]:
+        for section in sections:
+            span = max(section.virtual_size, section.size_of_raw_data)
+            if section.virtual_address <= rva < section.virtual_address + span:
+                return section.pointer_to_raw_data + (rva - section.virtual_address)
+        return None
+
+    @staticmethod
+    def _read_cstring(data: bytes, offset: int) -> str:
+        if offset is None or offset < 0 or offset >= len(data):
+            return ""
+        end = data.find(b"\x00", offset)
+        if end < 0:
+            end = len(data)
+        return data[offset:end].decode("ascii", errors="replace")
+
+    @staticmethod
+    def _data_directory(
+        data: bytes, pe_header: PEHeader, index: int
+    ) -> Tuple[int, int]:
+        coff_offset = pe_header.e_lfanew + 4
+        opt_offset = coff_offset + 20
+        dd_base = opt_offset + (0x70 if pe_header.is_pe32_plus else 0x60)
+        entry = dd_base + (index * 8)
+        if entry + 8 > len(data):
+            return 0, 0
+        rva = struct.unpack("<I", data[entry : entry + 4])[0]
+        size = struct.unpack("<I", data[entry + 4 : entry + 8])[0]
+        return rva, size
+
+    @staticmethod
+    def _gadget_to_result(gadget: Dict[str, Any]) -> Dict[str, Any]:
+        instruction_strs = [str(inst) for inst in gadget["instructions"]]
+        return {
+            "address": gadget["address"],
+            "instruction": " ; ".join(
+                f"{inst.mnemonic} {' '.join(inst.operands)}".strip()
+                for inst in gadget["instructions"]
+            ),
+            "instructions": instruction_strs,
+            "length": gadget["length"],
+            "stack_operations": gadget["stack_operations"],
+            "registers": gadget["registers"],
+            "type": gadget["type"],
+        }
+
+    @staticmethod
+    def _capstone_ret_gadgets(
+        section_data: bytes,
+        base_va: int,
+        is_64bit: bool,
+        max_length: int,
+        max_gadgets: int,
+        seen: Set[int],
+        out: List[Dict[str, Any]],
+    ) -> None:
+        try:
+            from capstone import Cs, CS_ARCH_X86, CS_MODE_32, CS_MODE_64
+        except ImportError:
+            return
+
+        mode = CS_MODE_64 if is_64bit else CS_MODE_32
+        md = Cs(CS_ARCH_X86, mode)
+        md.detail = False
+
+        for i, byte in enumerate(section_data):
+            if byte != 0xC3:
+                continue
+            for span in range(1, max_length + 1):
+                if len(out) >= max_gadgets:
+                    return
+                start = i - span + 1
+                if start < 0:
+                    break
+                chunk = section_data[start : i + 1]
+                addr = base_va + start
+                insns = list(md.disasm(chunk, addr))
+                if not insns or insns[-1].mnemonic != "ret":
+                    continue
+                if sum(ins.size for ins in insns) != len(chunk):
+                    continue
+                if addr in seen:
+                    continue
+                seen.add(addr)
+                instructions = [
+                    Instruction(
+                        ins.address,
+                        bytes(ins.bytes),
+                        ins.mnemonic,
+                        [op.strip() for op in ins.op_str.split(",") if op.strip()],
+                    )
+                    for ins in insns
+                ]
+                gadget = ROPGadgetFinder(x86Disassembler(is_64bit))._analyze_gadget(
+                    instructions
+                )
+                if gadget:
+                    out.append(PEAnalyzer._gadget_to_result(gadget))
+
+    @staticmethod
+    def _linear_gadgets(
+        section_data: bytes,
+        base_va: int,
+        is_64bit: bool,
+        max_length: int,
+        max_gadgets: int,
+        seen: Set[int],
+        out: List[Dict[str, Any]],
+    ) -> None:
+        disasm = x86Disassembler(is_64bit)
+        finder = ROPGadgetFinder(disasm)
+        instructions = disasm.disassemble(section_data, base_va)
+        for gadget in finder.find_gadgets(instructions, max_length=max_length):
+            if len(out) >= max_gadgets:
+                return
+            addr = gadget["address"]
+            if addr in seen:
+                continue
+            seen.add(addr)
+            out.append(PEAnalyzer._gadget_to_result(gadget))
     
     @staticmethod
     def analyze(file_path: str) -> Dict[str, Any]:
@@ -106,31 +259,10 @@ class PEAnalyzer:
             Dict containing analysis results
         """
         try:
-            if not os.path.exists(file_path):
-                print_error(f"File not found: {file_path}")
+            loaded = PEAnalyzer._load_file(file_path)
+            if not loaded:
                 return None
-            
-            with open(file_path, 'rb') as f:
-                data = f.read()
-            
-            if len(data) < 64:
-                print_error("File too small to be a valid PE")
-                return None
-            
-            # Parse PE header
-            pe_header = PEHeader(data)
-            
-            # Parse sections
-            sections = []
-            section_offset = pe_header.e_lfanew + 4 + 20 + pe_header.size_of_optional_header
-            
-            for i in range(pe_header.number_of_sections):
-                try:
-                    section = PESection(data, section_offset + (i * 40))
-                    sections.append(section)
-                except Exception as e:
-                    print_warning(f"Failed to parse section {i}: {e}")
-                    continue
+            data, pe_header, sections = loaded
             
             # Analyze sections
             executable_sections = [s for s in sections if s.is_executable]
@@ -189,7 +321,9 @@ class PEAnalyzer:
             print_success(f"PE analysis completed for {file_path}")
             print_info(f"Architecture: {'64-bit' if pe_header.is_64bit else '32-bit'}")
             print_info(f"Sections: {len(sections)} total, {len(executable_sections)} executable")
-            print_info(f"Entry point: 0x{pe_header.address_of_entry_point:x}")
+            ep_rva = pe_header.address_of_entry_point
+            ep_va = pe_header.image_base + ep_rva
+            print_info(f"Entry point RVA: 0x{ep_rva:x}  (VA 0x{ep_va:x})")
             
             return analysis
             
@@ -198,30 +332,167 @@ class PEAnalyzer:
             return None
     
     @staticmethod
-    def find_gadgets(file_path: str, max_gadgets: int = 100) -> List[Dict[str, Any]]:
+    def find_gadgets(
+        file_path: str,
+        max_gadgets: int = 100,
+        max_length: int = 5,
+    ) -> List[Dict[str, Any]]:
         """
-        Find ROP gadgets in a PE file (placeholder implementation)
-        
-        Args:
-            file_path: Path to the PE file
-            max_gadgets: Maximum number of gadgets to return
-            
-        Returns:
-            List of gadgets found
+        Find ROP gadgets in executable PE sections (Capstone ret-scan when available,
+        plus a linear pass with the built-in x86 disassembler).
         """
-        print_warning("ROP gadget finding for PE files not implemented yet")
-        return []
-    
+        loaded = PEAnalyzer._load_file(file_path)
+        if not loaded:
+            return []
+        data, pe_header, sections = loaded
+
+        if pe_header.machine not in _SUPPORTED_MACHINES:
+            print_warning(
+                f"Unsupported PE machine type 0x{pe_header.machine:x} for ROP scan"
+            )
+            return []
+
+        is_64bit = pe_header.is_64bit
+        image_base = pe_header.image_base
+        gadgets: List[Dict[str, Any]] = []
+        seen: Set[int] = set()
+
+        exec_sections = [s for s in sections if s.is_executable and s.size_of_raw_data]
+        if not exec_sections:
+            print_warning("No executable sections found in PE")
+            return []
+
+        print_info(
+            f"Scanning {len(exec_sections)} executable section(s) for ROP gadgets "
+            f"({'x64' if is_64bit else 'x86'})"
+        )
+
+        for section in exec_sections:
+            if len(gadgets) >= max_gadgets:
+                break
+            start = section.pointer_to_raw_data
+            end = start + section.size_of_raw_data
+            if end > len(data) or start < 0:
+                continue
+            section_data = data[start:end]
+            base_va = image_base + section.virtual_address
+
+            PEAnalyzer._capstone_ret_gadgets(
+                section_data,
+                base_va,
+                is_64bit,
+                max_length,
+                max_gadgets,
+                seen,
+                gadgets,
+            )
+            if len(gadgets) < max_gadgets:
+                PEAnalyzer._linear_gadgets(
+                    section_data,
+                    base_va,
+                    is_64bit,
+                    max_length,
+                    max_gadgets,
+                    seen,
+                    gadgets,
+                )
+
+        print_success(f"Found {len(gadgets)} ROP gadget(s) in {file_path}")
+        return gadgets[:max_gadgets]
+
     @staticmethod
     def find_imports(file_path: str) -> Dict[str, List[str]]:
         """
-        Find imported functions in a PE file (placeholder implementation)
-        
-        Args:
-            file_path: Path to the PE file
-            
-        Returns:
-            Dict mapping DLL names to imported functions
+        Parse the PE import directory (IMAGE_DIRECTORY_ENTRY_IMPORT).
         """
-        print_warning("Import analysis for PE files not implemented yet")
-        return {}
+        loaded = PEAnalyzer._load_file(file_path)
+        if not loaded:
+            return {}
+        data, pe_header, sections = loaded
+
+        import_rva, import_size = PEAnalyzer._data_directory(
+            data, pe_header, _IMAGE_DIRECTORY_ENTRY_IMPORT
+        )
+        if not import_rva:
+            print_info(f"No import table in {file_path}")
+            return {}
+
+        offset = PEAnalyzer._rva_to_offset(sections, import_rva)
+        if offset is None:
+            print_warning("Import directory RVA is not mapped in any section")
+            return {}
+
+        is_64bit = pe_header.is_64bit
+        thunk_size = 8 if is_64bit else 4
+        ordinal_flag = 1 << (63 if is_64bit else 31)
+        imports: Dict[str, List[str]] = {}
+        desc_size = 20
+
+        while offset + desc_size <= len(data):
+            (
+                original_first_thunk,
+                _time_date_stamp,
+                _forwarder_chain,
+                name_rva,
+                first_thunk,
+            ) = struct.unpack("<IIIII", data[offset : offset + desc_size])
+
+            if (
+                original_first_thunk == 0
+                and name_rva == 0
+                and first_thunk == 0
+            ):
+                break
+
+            name_off = PEAnalyzer._rva_to_offset(sections, name_rva)
+            dll_name = PEAnalyzer._read_cstring(data, name_off)
+            if not dll_name:
+                offset += desc_size
+                continue
+
+            thunk_rva = original_first_thunk or first_thunk
+            if not thunk_rva:
+                offset += desc_size
+                continue
+
+            thunk_off = PEAnalyzer._rva_to_offset(sections, thunk_rva)
+            if thunk_off is None:
+                offset += desc_size
+                continue
+
+            functions: List[str] = []
+            idx = 0
+            while thunk_off + thunk_size <= len(data):
+                if is_64bit:
+                    entry = struct.unpack("<Q", data[thunk_off : thunk_off + 8])[0]
+                else:
+                    entry = struct.unpack("<I", data[thunk_off : thunk_off + 4])[0]
+                if entry == 0:
+                    break
+                if entry & ordinal_flag:
+                    ordinal = entry & 0xFFFF
+                    functions.append(f"#{ordinal}")
+                else:
+                    hint_name_off = PEAnalyzer._rva_to_offset(sections, entry)
+                    if hint_name_off is not None and hint_name_off + 2 < len(data):
+                        func_name = PEAnalyzer._read_cstring(data, hint_name_off + 2)
+                        if func_name:
+                            functions.append(func_name)
+                thunk_off += thunk_size
+                idx += 1
+                if idx > 65535:
+                    break
+
+            if functions:
+                key = dll_name.lower()
+                imports.setdefault(key, []).extend(functions)
+
+            offset += desc_size
+            if import_size and offset - PEAnalyzer._rva_to_offset(sections, import_rva) >= import_size:
+                break
+
+        total = sum(len(v) for v in imports.values())
+        print_success(
+            f"Resolved {total} import(s) from {len(imports)} DLL(s) in {file_path}"
+        )
+        return imports

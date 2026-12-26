@@ -45,6 +45,10 @@ def analyze_pe(path: str):
     from core.lib.pe_analyzer import PEAnalyzer
     return PEAnalyzer.analyze(path)
 
+def detect_binary_format(path: str):
+    from core.lib.binary_format import detect_binary_format as _detect
+    return _detect(path)
+
 def compile_python_to_exe(script_code: str, output_path: str,
                           target_platform: str = 'windows', target_arch: str = 'x64',
                           python_binary: str = 'python', use_compression: bool = False):

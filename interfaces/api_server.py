@@ -672,6 +672,32 @@ class ApiServer:
                 generate(),
                 mimetype='text/event-stream'
             )
+
+        @self.app.route('/api/browser-lab/status', methods=['GET'])
+        def browser_lab_status():
+            if not self.check_auth(request):
+                return jsonify({'error': 'Unauthorized'}), 401
+            return jsonify(self._browser_lab_status_payload())
+
+        @self.app.route('/api/browser-lab/open', methods=['POST'])
+        def browser_lab_open():
+            if not self.check_auth(request):
+                return jsonify({'error': 'Unauthorized'}), 401
+            data = request.get_json(silent=True) or {}
+            try:
+                return jsonify(self._browser_lab_open(data))
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
+
+        @self.app.route('/api/browser-lab/bundle/export', methods=['POST'])
+        def browser_lab_bundle_export():
+            if not self.check_auth(request):
+                return jsonify({'error': 'Unauthorized'}), 401
+            data = request.get_json(silent=True) or {}
+            try:
+                return jsonify(self._browser_lab_export_bundle(data))
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
         
         # ===== Routes Interpréteur (si disponible) =====
         
@@ -1295,6 +1321,70 @@ class ApiServer:
             "job_id": job.id,
         }
 
+    def _browser_lab_status_payload(self) -> Dict[str, Any]:
+        from core.browser_lab.proxy_resolve import resolve_proxy_url
+        from core.browser_lab.runtime import BrowserLabRuntime, get_lab_paths
+
+        runtime = getattr(self.framework, "browser_lab_runtime", None)
+        if not isinstance(runtime, BrowserLabRuntime):
+            runtime = None
+        paths = get_lab_paths(self.framework)
+        return {
+            "running": bool(runtime and runtime.is_running()),
+            "current_url": getattr(runtime, "current_url", None) if runtime else None,
+            "profile_dir": str(paths.get("profile") or ""),
+            "proxy_url": resolve_proxy_url(self.framework, auto_start=False),
+        }
+
+    def _browser_lab_open(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        from core.browser_lab.kittyproxy_bridge import open_url_in_lab
+
+        url = str(data.get("url") or "").strip()
+        if not url:
+            raise ValueError("url is required")
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        auto_proxy = not bool(data.get("no_proxy"))
+        host = str(data.get("proxy_host") or "127.0.0.1")
+        try:
+            port = int(data.get("proxy_port") or 8080)
+        except (TypeError, ValueError):
+            port = 8080
+        ok = open_url_in_lab(
+            self.framework,
+            url,
+            auto_proxy=auto_proxy,
+            proxy_host=host,
+            proxy_port=port,
+        )
+        if not ok:
+            raise ValueError("failed to open lab browser")
+        return {"ok": True, "url": url, **self._browser_lab_status_payload()}
+
+    def _browser_lab_export_bundle(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        from core.browser_lab.kittyproxy_bridge import export_mission_bundle
+        from core.browser_lab.runtime import get_lab_paths
+
+        label = str(data.get("label") or "")
+        seed_url = str(data.get("seed_url") or "")
+        paths = get_lab_paths(self.framework)
+        paths["bundles"].mkdir(parents=True, exist_ok=True)
+        output = str(data.get("output") or "").strip()
+        if not output:
+            from datetime import datetime, timezone
+
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            output = str(paths["bundles"] / f"mission_{stamp}.json")
+        saved = export_mission_bundle(
+            self.framework,
+            output,
+            label=label,
+            seed_url=seed_url,
+        )
+        if not saved:
+            raise ValueError("bundle export failed")
+        return {"ok": True, "path": saved}
+
     def _configure_cors(self) -> None:
         """Enable CORS only when KITTYSPLOIT_API_CORS_ORIGINS is explicitly set."""
         origins = parse_cors_origins(os.environ.get("KITTYSPLOIT_API_CORS_ORIGINS"))
@@ -1359,6 +1449,9 @@ class ApiServer:
             "execute_module": "modules:run",
             "delete_session": "sessions:delete",
             "execute_interpreter": "interpreter:execute",
+            "browser_lab_status": "authenticated",
+            "browser_lab_open": "authenticated",
+            "browser_lab_bundle_export": "authenticated",
             "create_pipeline": "pipelines:write",
             "switch_workspace": "workspaces:switch",
             "purchase_registry_extension": "registry:write",
@@ -1392,6 +1485,9 @@ class ApiServer:
             "node_command": "mutate",
             "relay_status": "read",
             "relay_command": "mutate",
+            "browser_lab_status": "read",
+            "browser_lab_open": "mutate",
+            "browser_lab_bundle_export": "mutate",
         }
 
     def enforce_rbac(self):
@@ -1752,6 +1848,29 @@ class ApiServer:
                     "executeInterpreter",
                     "Execute Python in the framework interpreter",
                     "interpreter:execute",
+                    request_body=True,
+                ),
+            },
+            "/api/browser-lab/status": {
+                "get": operation(
+                    "browserLabStatus",
+                    "KittyBrowser lab runtime status",
+                    "browser-lab:read",
+                ),
+            },
+            "/api/browser-lab/open": {
+                "post": operation(
+                    "browserLabOpen",
+                    "Open URL in KittyBrowser lab (Playwright + proxy)",
+                    "browser-lab:write",
+                    request_body=True,
+                ),
+            },
+            "/api/browser-lab/bundle/export": {
+                "post": operation(
+                    "browserLabExportBundle",
+                    "Export KittyBrowser mission bundle JSON",
+                    "browser-lab:write",
                     request_body=True,
                 ),
             },

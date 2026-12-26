@@ -185,8 +185,7 @@ class ModuleLoader:
         return self._discovered_paths_cache
 
     def invalidate_caches(self, module_path: Optional[str] = None) -> None:
-        self._discovered_modules_cache = None
-        self._discovered_paths_cache = None
+        self.invalidate_discovery_only()
         if module_path:
             self.modules_cache.pop(module_path, None)
             import_name = self._import_module_name(module_path)
@@ -195,9 +194,15 @@ class ModuleLoader:
             self.modules_cache.clear()
         self._cache_generation += 1
 
+    def invalidate_discovery_only(self) -> None:
+        """Drop filesystem discovery caches so new module files appear in listings."""
+        self._discovered_modules_cache = None
+        self._discovered_paths_cache = None
+        self._cache_generation += 1
+
     def invalidate_discovery_cache(self) -> None:
-        """Backward-compatible alias for full cache invalidation."""
-        self.invalidate_caches()
+        """Refresh module path discovery without unloading already-imported modules."""
+        self.invalidate_discovery_only()
 
     def _suggest_module_paths(self, module_path: str, limit: int = 5) -> List[str]:
         query = module_path.strip().strip("/")

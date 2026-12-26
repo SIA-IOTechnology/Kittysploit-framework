@@ -33,7 +33,12 @@ class Module(Listener):
         "jenkins",
         "CI/CD platform",
         True,
-        choices=["jenkins", "gitlab", "github"],
+        choices=["jenkins", "gitlab", "github", "bitbucket", "azure_devops"],
+    )
+    organization = OptString(
+        "",
+        "Azure DevOps organization (azure_devops only; or embed in base_url)",
+        False,
     )
     rhost = OptString("127.0.0.1", "API host", True)
     rport = OptPort(443, "API port", True)
@@ -63,15 +68,21 @@ class Module(Listener):
             else:
                 base_url = f"{scheme}://{host}:{port}/"
 
-        client = CicdApiClientBase.for_platform(
-            platform,
-            base_url=base_url,
-            platform=platform,
-            token=str(self.token or ""),
-            username=str(self.username or ""),
-            password=str(self.password or ""),
-            verify_ssl=bool(self.verify_ssl),
-        )
+        factory_kwargs = {
+            "base_url": base_url,
+            "platform": platform,
+            "token": str(self.token or ""),
+            "username": str(self.username or ""),
+            "password": str(self.password or ""),
+            "verify_ssl": bool(self.verify_ssl),
+        }
+        if platform == "azure_devops":
+            factory_kwargs["organization"] = str(self.organization or "")
+        if platform == "bitbucket" and "api.bitbucket" not in base_url:
+            if not explicit:
+                base_url = "https://api.bitbucket.org/2.0/"
+                factory_kwargs["base_url"] = base_url
+        client = CicdApiClientBase.for_platform(platform, **factory_kwargs)
         print_status(f"Probing {platform} API at {base_url}")
         probe = client.ping()
         if not probe.get("ok"):
@@ -98,5 +109,6 @@ class Module(Listener):
             "username": str(self.username or ""),
             "password": str(self.password or ""),
             "verify_ssl": bool(self.verify_ssl),
+            "organization": str(self.organization or ""),
         }
         return (client, host, port, additional_data)

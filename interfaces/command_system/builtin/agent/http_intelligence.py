@@ -924,26 +924,35 @@ class HttpRequestIntelligence:
         *,
         limit: int = 40,
         include_auth_context: bool = False,
+        extra_flows: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         summary = self.empty_summary(enabled=True)
         limit = max(0, int(limit or 0))
         if limit <= 0:
             return summary
 
+        flows: List[Dict[str, Any]] = []
+        flow_manager = None
+        if extra_flows:
+            flows.extend(list(extra_flows))
+            summary["source"] = "mission_bundle"
+
         try:
             from core.utils.kittyproxy_path import ensure_kittyproxy_path
 
             ensure_kittyproxy_path()
-            from kittyproxy.flow_manager import flow_manager
-        except Exception as exc:
-            summary["error"] = f"KittyProxy flow manager unavailable: {exc}"
-            return summary
+            from kittyproxy.flow_manager import flow_manager as _fm
 
-        try:
-            flows = list(flow_manager.get_flows())
+            flow_manager = _fm
+            flows.extend(list(flow_manager.get_flows()))
+            if extra_flows:
+                summary["source"] = "mission_bundle+kittyproxy"
+            else:
+                summary["source"] = "kittyproxy"
         except Exception as exc:
-            summary["error"] = f"Could not read KittyProxy flows: {exc}"
-            return summary
+            if not flows:
+                summary["error"] = f"KittyProxy flow manager unavailable: {exc}"
+                return summary
 
         method_counts: Counter = Counter()
         status_counts: Counter = Counter()
@@ -971,7 +980,7 @@ class HttpRequestIntelligence:
             matched += 1
             flow_id = str(row.get("id") or "").strip()
             detail = row
-            if flow_id:
+            if flow_id and flow_manager is not None:
                 try:
                     detail = flow_manager.get_flow(flow_id) or row
                 except Exception:

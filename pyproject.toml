@@ -137,6 +137,8 @@ exclude = ["examples*", "scripts*", "install*", "tests*", "venv*", "apps*"]
 [tool.setuptools.package-data]
 "core.schemas" = ["json/v1/*.schema.json", "README.md"]
 "core.workflows" = ["library/*.yaml", "library/*.yml", "library/*.json"]
+"core.mission_board" = ["replay/*.html", "replay/*.css", "replay/*.js"]
+"core.mission_board.segmentation" = ["*.html", "*.css", "*.js"]
 "core" = [
     "browser_static/libs/*.js",
     "browser_static/icons/**/*.svg",

@@ -787,7 +787,7 @@ class Framework:
             self.output_handler.print_error(f"Erreur lors du comptage des modules: {str(e)}")
             return 0
     
-    def get_module_counts_by_type(self) -> Dict[str, int]:
+    def get_module_counts_by_type(self, *, refresh: bool = False) -> Dict[str, int]:
         """
         Récupère le nombre de modules par type.
         Fusionne les résultats de la base de données avec ceux du système de fichiers
@@ -797,6 +797,9 @@ class Framework:
             Dict[str, int]: Dictionnaire avec le type de module comme clé et le nombre comme valeur
         """
         try:
+            if refresh and getattr(self, "module_loader", None):
+                self.module_loader.invalidate_discovery_only()
+
             # Types de modules supportés
             module_types = ['exploits', 'auxiliary', 'payloads', 'encoders', 'transforms', 'listeners', 'backdoors', 'prestage', 'workflow', 'docker_environment', 'environments', 'post', 'scanner', 'shortcut', 'analysis']
             counts = {}

@@ -21,7 +21,7 @@ class ProxyCommand(BaseCommand):
         return "proxy [start|stop|status|interactive] [options]"
 
     def get_subcommands(self) -> List[str]:
-        return ['start', 'stop', 'status', 'interactive']
+        return ['start', 'stop', 'status', 'interactive', 'browse']
 
     def _create_parser(self):
         parser = argparse.ArgumentParser(
@@ -41,6 +41,15 @@ class ProxyCommand(BaseCommand):
         interactive_parser.add_argument('--auto-start', action='store_true', help='Start proxy automatically if not running')
         interactive_parser.add_argument('--host', default='127.0.0.1', help='Host used with --auto-start (default: 127.0.0.1)')
         interactive_parser.add_argument('--port', type=int, default=8080, help='Port used with --auto-start (default: 8080)')
+
+        browse_parser = subparsers.add_parser(
+            'browse',
+            help='Open a URL in KittyBrowser lab (Playwright, proxy auto-start)',
+        )
+        browse_parser.add_argument('url', help='Target URL')
+        browse_parser.add_argument('--no-proxy', action='store_true', help='Do not use KittyProxy')
+        browse_parser.add_argument('--proxy-host', default='127.0.0.1')
+        browse_parser.add_argument('--proxy-port', type=int, default=8080)
 
         return parser
 
@@ -70,9 +79,25 @@ class ProxyCommand(BaseCommand):
             return self._show_status()
         if args.action == 'interactive':
             return self._interactive_mode(args)
+        if args.action == 'browse':
+            return self._browse(args)
 
         print_error(f"Unknown action: {args.action}")
         return False
+
+    def _browse(self, args) -> bool:
+        from core.browser_lab.kittyproxy_bridge import open_url_in_lab
+
+        url = str(args.url or "").strip()
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        return open_url_in_lab(
+            self.framework,
+            url,
+            auto_proxy=not args.no_proxy,
+            proxy_host=args.proxy_host,
+            proxy_port=args.proxy_port,
+        )
 
     def _get_runtime_state(self):
         if not hasattr(self.framework, 'kittyproxy_runtime'):

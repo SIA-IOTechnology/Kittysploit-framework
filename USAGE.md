@@ -345,6 +345,24 @@ set session 1
 run
 ```
 
+The following read-only audit modules use the same `use`, `set session`, and `run` sequence.
+
+| Module | What it reviews |
+| --- | --- |
+| `post/shell/macos/gather/security_posture` | FileVault, Gatekeeper, SIP, MDM enrollment, and the local automatic update-check preference. Missing or unrecognized responses appear as unknown. |
+| `post/aws/gather/cloudtrail_logging_audit` | Trails visible in the selected region, their destinations, validation, current logging, and reported delivery errors. Requires AWS CLI v2 and the `cloudtrail:DescribeTrails` and `cloudtrail:GetTrailStatus` permissions. |
+| `post/azure/gather/activity_log_export_audit` | Configured subscription-level export categories and destinations. Uses the existing Azure SDK credential chain with access to read diagnostic settings on the session's subscription. |
+
+For an open Linux or Windows session, including WinRM:
+
+| Module | Options and output |
+| --- | --- |
+| `post/shell/multi/gather/listener_owners` | Set `port`, `pid`, or `protocol` to filter local TCP listeners and UDP endpoints. Reports the PID, process, executable path, and associated service when visible to the session. |
+| `post/shell/multi/gather/service_triage` | Set `service` to a systemd unit or the exact Windows service name. `minutes` and `max_events` control the recent journal or Service Control Manager events returned with the current state. |
+| `post/shell/multi/gather/host_inventory_delta` | Run once to capture a local JSON file. Set `baseline` to that file and run again on the same host to compare processes, services, and listeners. `output` optionally saves the current snapshot to a new file. |
+
+Linux collection uses `ps`, `ss`, and systemd where available. Windows collection uses PowerShell and the session's current permissions. Missing inventory sections are excluded from comparisons.
+
 ### Browser exploitation
 
 ```bash
@@ -387,6 +405,16 @@ python3 kittyconsole.py --proxy --proxy-port 8080
 
 Configure your browser or system to use `http://127.0.0.1:8080`. The [KittyProxy extension](https://github.com/SIA-IOTechnology/KittyProxy) adds a web UI for traffic analysis.
 
+**KittyBrowser lab** (headed Chromium via Playwright, proxy auto-wired):
+
+```bash
+browser_lab open https://lab.local
+proxy browse https://lab.local
+browser_lab bundle export --label capture-1
+```
+
+See [docs/kittybrowser.md](docs/kittybrowser.md).
+
 The agent can reuse captured flows with `--reuse-proxy-auth` and `--proxy-flow-limit N`.
 
 ---
@@ -405,6 +433,18 @@ market install ./apps/KittyMission     # marketplace layout
 From the board you can start/resume missions, answer flow barriers, approve intrusive risk (persisted in `engagement_graph`), and open per-run exploration + frontier files under `~/.kittysploit/agent/<workspace>/runs/<run_id>/`.
 
 New missions default to profile **`bug-bounty`** (OWASP parallel under bug-bounty-safe catalog). For GraphQL targets use `graphql-audit`; for REST JSON APIs use `api-security` (`agent profiles` lists all presets).
+
+### Mission Replay
+
+Run `python -m core.mission_board.replay` to open the offline replay with a three-event demo. Import the KittyMission **Export audit trail** file (`events.jsonl`) and the KittyProxy **Export JSON** capture from the same mission to see their events on one timeline. Audit timestamps without a time zone are interpreted in the browser's local time zone. The map shows HTTP services observed up to the selected event. Select an HTTP event to inspect its captured metadata. Imports stay in the browser, and playback never sends captured requests.
+
+### Kubernetes Segmentation
+
+Run `python -m core.mission_board.segmentation` and click **Remove virtually** in the demo. Two connections change from **Allowed** to **Blocked**. **Restore rule** returns to the original snapshot.
+
+For your own cluster, run `post/kubernetes/gather/network_policy_snapshot` with an authorized Kubernetes session. The session needs read-only, cluster-wide list permissions for namespaces, pods, and NetworkPolicies. Import `network-policy-snapshot.json` in the viewer, then choose a source pod, protocol, destination port, and rule. Click a destination to see the ingress and egress decisions.
+
+The viewer estimates new pod-to-pod connections under standard NetworkPolicy semantics. It handles label selectors and destination ports, keeps policies selected when you remove a rule, and marks ambiguous IP block and host-network cases as indeterminate. It does not evaluate Services, NAT, vendor-specific policies, or cluster enforcement. The viewer stays offline.
 
 ---
 

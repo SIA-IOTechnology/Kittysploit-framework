@@ -63,6 +63,9 @@ class SessionType(Enum):
     QUIC = "quic"
     CICD = "cicd"
     MCP = "mcp"
+    VAULT = "vault"
+    ARGOCD = "argocd"
+    HARBOR = "harbor"
 
 class ServiceType(Enum):
     """Service types"""

@@ -6,6 +6,8 @@ import os
 from typing import List, Dict, Any, Optional, Tuple, Union
 from core.output_handler import print_info, print_success, print_error, print_warning
 from core.lib.elf_analyzer import ELFAnalyzer
+from core.lib.pe_analyzer import PEAnalyzer
+from core.lib.binary_format import detect_binary_format
 from core.lib.disassembler import x86Disassembler, ROPGadgetFinder, Instruction
 
 class ROPGadget:
@@ -158,7 +160,10 @@ class ROPExploit:
         self.binary_path = binary_path
         self.arch = arch.lower()
         self.bits = bits
+        self.binary_format: Optional[str] = None
         self.elf_analyzer = None
+        self.pe_header = None
+        self.pe_sections = None
         self.disassembler = None
         self.gadget_finder = None
         self.gadgets: List[ROPGadget] = []
@@ -170,36 +175,91 @@ class ROPExploit:
     
     def _initialize_analysis(self):
         try:
-            # Analyze ELF binary
-            self.elf_analyzer = ELFAnalyzer(self.binary_path)
-            
-            # Get architecture info from ELF
-            elf_arch = self.elf_analyzer.elf_header.get_architecture()
-            if elf_arch != "unknown":
-                self.arch = elf_arch.lower()
-            
-            self.bits = 64 if self.elf_analyzer.elf_header.is_64bit else 32
-            
-            # Initialize disassembler
-            self.disassembler = x86Disassembler(self.bits == 64)
-            self.gadget_finder = ROPGadgetFinder(self.disassembler)
-            
-            print_success(f"Initialized ROP exploit for {self.arch}{self.bits}")
-            
+            fmt = detect_binary_format(self.binary_path)
+            if fmt == "pe":
+                self._initialize_pe()
+            elif fmt == "elf":
+                self._initialize_elf()
+            else:
+                raise ValueError(
+                    f"Unrecognized binary format (expected PE or ELF): {self.binary_path}"
+                )
         except Exception as e:
             print_error(f"Failed to initialize analysis: {e}")
             raise
+
+    def _initialize_elf(self) -> None:
+        self.binary_format = "elf"
+        self.elf_analyzer = ELFAnalyzer(self.binary_path)
+        elf_arch = self.elf_analyzer.elf_header.get_architecture()
+        if elf_arch != "unknown":
+            self.arch = elf_arch.lower()
+        self.bits = 64 if self.elf_analyzer.elf_header.is_64bit else 32
+        self.disassembler = x86Disassembler(self.bits == 64)
+        self.gadget_finder = ROPGadgetFinder(self.disassembler)
+        self.rop_chain = ROPChain(self.arch, self.bits)
+        print_success(
+            f"Initialized ROP exploit for ELF ({self.arch}, {self.bits}-bit)"
+        )
+
+    def _initialize_pe(self) -> None:
+        loaded = PEAnalyzer._load_file(self.binary_path)
+        if not loaded:
+            raise ValueError(f"Failed to parse PE: {self.binary_path}")
+        _data, pe_header, sections = loaded
+        self.binary_format = "pe"
+        self.pe_header = pe_header
+        self.pe_sections = sections
+        self.bits = 64 if pe_header.is_64bit else 32
+        self.arch = "x64" if self.bits == 64 else "x86"
+        self.disassembler = x86Disassembler(self.bits == 64)
+        self.gadget_finder = ROPGadgetFinder(self.disassembler)
+        self.rop_chain = ROPChain(self.arch, self.bits)
+        print_success(f"Initialized ROP exploit for PE ({self.arch}, {self.bits}-bit)")
     
-    def find_gadgets(self, max_length: int = 5) -> List[ROPGadget]:
+    def find_gadgets(
+        self, max_length: int = 5, max_gadgets: int = 10000
+    ) -> List[ROPGadget]:
         """
         Find ROP gadgets in the binary using our autonomous analyzer
         
         Args:
             max_length: Maximum gadget length
+            max_gadgets: Cap on gadgets returned (PE scan can be large)
             
         Returns:
             List of found gadgets
         """
+        if self.binary_format == "pe":
+            return self._find_gadgets_pe(max_length, max_gadgets)
+        return self._find_gadgets_elf(max_length)
+
+    def _find_gadgets_pe(
+        self, max_length: int, max_gadgets: int
+    ) -> List[ROPGadget]:
+        try:
+            print_info("Searching for ROP gadgets in PE image...")
+            raw = PEAnalyzer.find_gadgets(
+                self.binary_path,
+                max_gadgets=max_gadgets,
+                max_length=max_length,
+            )
+            all_gadgets: List[ROPGadget] = []
+            for row in raw:
+                gadget = self._create_gadget_from_pe_row(row)
+                if gadget:
+                    all_gadgets.append(gadget)
+            self.gadgets = all_gadgets
+            if all_gadgets:
+                print_info("Sample gadgets found:")
+                for i, gadget in enumerate(all_gadgets[:5]):
+                    print(f"  {i+1}. {gadget}")
+            return all_gadgets
+        except Exception as e:
+            print_error(f"Failed to find PE gadgets: {e}")
+            return []
+
+    def _find_gadgets_elf(self, max_length: int) -> List[ROPGadget]:
         try:
             print_info("Searching for ROP gadgets...")
             
@@ -249,7 +309,38 @@ class ROPExploit:
         except Exception as e:
             print_error(f"Failed to find gadgets: {e}")
             return []
+
+    def get_imports(self) -> Dict[str, List[str]]:
+        """Imported DLLs / shared objects mapped to symbol names."""
+        if self.binary_format == "pe":
+            return PEAnalyzer.find_imports(self.binary_path)
+        if not self.elf_analyzer:
+            return {}
+        grouped: Dict[str, List[str]] = {}
+        for symbol in self.elf_analyzer.get_imported_functions():
+            name = symbol.get("name") or ""
+            if not name:
+                continue
+            grouped.setdefault("<dynamic>", []).append(name)
+        return grouped
     
+    def _create_gadget_from_pe_row(self, row: Dict[str, Any]) -> Optional[ROPGadget]:
+        try:
+            gadget = ROPGadget(
+                address=row["address"],
+                instruction=row.get("instruction", ""),
+                registers=row.get("registers") or [],
+                stack_operations=row.get("stack_operations", 0),
+                description=f"{row.get('type', 'unknown')} gadget",
+                gadget_type=row.get("type", "unknown"),
+            )
+            gadget.set_architecture(self.arch, self.bits)
+            gadget.length = row.get("length", 1)
+            return gadget
+        except Exception as e:
+            print_warning(f"Failed to create gadget from PE row: {e}")
+            return None
+
     def _create_gadget_from_info(self, gadget_info: Dict[str, Any]) -> Optional[ROPGadget]:
         try:
             # Create instruction string
@@ -529,10 +620,22 @@ class ROPUtils:
     
     @staticmethod
     def analyze_binary(binary_path: str) -> Dict[str, Any]:
-        """Analyze a binary and return comprehensive information"""
+        """Analyze a PE or ELF binary and return comprehensive information."""
+        fmt = detect_binary_format(binary_path)
         try:
-            analyzer = ELFAnalyzer(binary_path)
-            return analyzer.get_binary_info()
+            if fmt == "pe":
+                analysis = PEAnalyzer.analyze(binary_path) or {}
+                imports = PEAnalyzer.find_imports(binary_path)
+                analysis["format"] = "pe"
+                analysis["imports"] = imports
+                return analysis
+            if fmt == "elf":
+                analyzer = ELFAnalyzer(binary_path)
+                info = analyzer.get_binary_info()
+                info["format"] = "elf"
+                return info
+            print_error(f"Unrecognized binary format: {binary_path}")
+            return {}
         except Exception as e:
             print_error(f"Failed to analyze binary: {e}")
             return {}

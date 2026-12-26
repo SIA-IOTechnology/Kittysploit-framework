@@ -50,7 +50,7 @@ class BannerCommand(BaseCommand):
         if 'framework' in kwargs and kwargs['framework']:
             framework = kwargs['framework']
             try:
-                module_counts = framework.get_module_counts_by_type()
+                module_counts = framework.get_module_counts_by_type(refresh=True)
                 if module_counts:
                     print_info("\033[92m" + "="*80 + "\033[0m")
                     print_info("\033[1m\033[96m{:^80}\033[0m".format("Available Modules"))

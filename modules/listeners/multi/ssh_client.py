@@ -19,7 +19,9 @@ class Module(Listener):
     rhost = OptString("127.0.0.1", "Target IPv4 or IPv6 address", True)
     rport = OptPort(22, "Target SSH port", True)
     username = OptString("root", "SSH username", True)
-    password = OptString("", "SSH password", True)
+    password = OptString("", "SSH password", False)
+    private_key = OptString("", "Path to private key (PEM/OpenSSH)", False)
+    passphrase = OptString("", "Private key passphrase", False)
     
     def run(self):
         """Connect once to the SSH server."""
@@ -31,7 +33,37 @@ class Module(Listener):
             
             ssh_channel = paramiko.SSHClient()
             ssh_channel.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            ssh_channel.connect(self.rhost, self.rport, self.username, self.password)
+            pkey = None
+            key_path = str(self.private_key or "").strip()
+            if key_path:
+                for loader in (
+                    paramiko.RSAKey,
+                    paramiko.Ed25519Key,
+                    paramiko.ECDSAKey,
+                ):
+                    try:
+                        pkey = loader.from_private_key_file(
+                            key_path,
+                            password=str(self.passphrase or "") or None,
+                        )
+                        break
+                    except Exception:
+                        continue
+                if not pkey:
+                    print_error(f"Could not load private key: {key_path}")
+                    return False
+            if not pkey and not str(self.password or ""):
+                print_error("Provide password or private_key")
+                return False
+            ssh_channel.connect(
+                self.rhost,
+                self.rport,
+                self.username,
+                password=str(self.password or "") or None,
+                pkey=pkey,
+                allow_agent=False,
+                look_for_keys=False,
+            )
             self.ssh_channel = ssh_channel
             
             print_success(f"Connected to SSH server {self.rhost}:{self.rport}")

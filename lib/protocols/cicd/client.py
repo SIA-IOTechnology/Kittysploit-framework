@@ -340,10 +340,87 @@ class GithubApiClient(CicdApiClientBase):
     github_file_raw = file_contents
 
 
+class BitbucketApiClient(CicdApiClientBase):
+    platform_name = "bitbucket"
+
+    def configure_auth(self) -> None:
+        if self.token:
+            self.session.headers["Authorization"] = f"Bearer {self.token}"
+
+    def ping(self) -> Dict[str, Any]:
+        r = self.request("GET", "user")
+        if r.status_code == 200:
+            try:
+                return {"ok": True, "user": r.json()}
+            except Exception:
+                return {"ok": True}
+        return {"ok": False, "status": r.status_code, "body": r.text[:200]}
+
+    def list_projects(self, max_items: int = 30) -> List[Dict[str, Any]]:
+        r = self.request("GET", f"repositories?pagelen={max(1, max_items)}")
+        if r.status_code != 200:
+            return []
+        try:
+            data = r.json()
+            return data.get("values") or []
+        except Exception:
+            return []
+
+    def repository_file(self, project_id: int, file_path: str, ref: str = "main") -> str:
+        _ = project_id
+        slug = str(file_path or "").strip()
+        if "/" not in slug:
+            return ""
+        workspace, repo = slug.split("/", 1)
+        r = self.request("GET", f"/2.0/repositories/{workspace}/{repo}/src/{ref}/{file_path}")
+        return r.text if r.status_code == 200 else ""
+
+
+class AzureDevOpsApiClient(CicdApiClientBase):
+    platform_name = "azure_devops"
+
+    def __init__(self, *args, organization: str = "", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.organization = (organization or "").strip()
+
+    def configure_auth(self) -> None:
+        if self.token:
+            import base64
+
+            blob = base64.b64encode(f":{self.token}".encode("utf-8")).decode("ascii")
+            self.session.headers["Authorization"] = f"Basic {blob}"
+
+    def ping(self) -> Dict[str, Any]:
+        org = self.organization or self._org_from_base()
+        r = self.request("GET", f"{org}/_apis/projects?api-version=7.0&$top=1")
+        return {"ok": r.status_code == 200, "status": r.status_code}
+
+    def _org_from_base(self) -> str:
+        base = self.base_url.rstrip("/")
+        if "/_apis" in base:
+            return base.split("/_apis")[0]
+        parts = base.split("/")
+        if "dev.azure.com" in base and len(parts) >= 4:
+            return f"https://dev.azure.com/{parts[3]}"
+        return base
+
+    def list_projects(self, max_items: int = 30) -> List[Dict[str, Any]]:
+        org = self.organization or self._org_from_base()
+        r = self.request("GET", f"{org}/_apis/projects?api-version=7.0&$top={max(1, max_items)}")
+        if r.status_code != 200:
+            return []
+        try:
+            return (r.json() or {}).get("value") or []
+        except Exception:
+            return []
+
+
 _PLATFORM_CLIENTS: Dict[str, Type[CicdApiClientBase]] = {
     "jenkins": JenkinsApiClient,
     "gitlab": GitlabApiClient,
     "github": GithubApiClient,
+    "bitbucket": BitbucketApiClient,
+    "azure_devops": AzureDevOpsApiClient,
 }
 
 
@@ -357,4 +434,6 @@ __all__ = [
     "JenkinsApiClient",
     "GitlabApiClient",
     "GithubApiClient",
+    "BitbucketApiClient",
+    "AzureDevOpsApiClient",
 ]

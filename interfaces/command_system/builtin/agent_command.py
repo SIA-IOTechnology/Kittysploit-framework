@@ -455,6 +455,16 @@ Examples:
             help="Mission profile preset. Use `agent profiles` to list available policies.",
         )
         parser.add_argument(
+            "--mission-bundle",
+            metavar="PATH",
+            help="KittyBrowser mission bundle JSON (flows + optional storage); seeds target if omitted.",
+        )
+        parser.add_argument(
+            "--open-lab-browser",
+            action="store_true",
+            help="Open KittyBrowser lab on bundle seed URL before the agent run.",
+        )
+        parser.add_argument(
             "--request-budget",
             type=int,
             default=0,
@@ -693,6 +703,31 @@ Examples:
         if parsed.help or (not parsed.target and not parsed.resume):
             print_info(self.help_text)
             return bool(parsed.help)
+
+        mission_bundle_payload = None
+        bundle_path = str(getattr(parsed, "mission_bundle", "") or "").strip()
+        if bundle_path:
+            try:
+                from core.browser_lab.agent_bridge import (
+                    load_mission_bundle_path,
+                    target_from_bundle_or_fallback,
+                )
+
+                mission_bundle_payload = load_mission_bundle_path(bundle_path)
+                if not parsed.target:
+                    parsed.target = target_from_bundle_or_fallback(
+                        mission_bundle_payload, ""
+                    )
+            except Exception as exc:
+                print_error(f"Invalid mission bundle: {exc}")
+                return False
+            if getattr(parsed, "open_lab_browser", False):
+                from core.browser_lab.kittyproxy_bridge import open_url_in_lab
+                from core.browser_lab.agent_bridge import seed_url_from_bundle
+
+                seed = seed_url_from_bundle(mission_bundle_payload) or str(parsed.target or "")
+                if seed.startswith(("http://", "https://")):
+                    open_url_in_lab(self.framework, seed, auto_proxy=True)
 
         easy_notes = self._maybe_apply_easy_agent_defaults(parsed)
         auto_note = self._maybe_auto_mission_profile(parsed)
@@ -1139,6 +1174,15 @@ Examples:
             run_store=run_store,
         )
         state.framework = self.framework
+        if mission_bundle_payload:
+            from core.browser_lab.agent_bridge import apply_mission_bundle_to_knowledge_base
+
+            state.knowledge_base = apply_mission_bundle_to_knowledge_base(
+                state.knowledge_base,
+                mission_bundle_payload,
+            )
+            flow_n = len(mission_bundle_payload.get("flows") or [])
+            print_status(f"Agent seeded from mission bundle ({flow_n} proxy flow row(s))")
         try:
             from interfaces.command_system.builtin.agent.session_pursuit import (
                 apply_session_pursuit_defaults,

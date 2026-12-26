@@ -29,6 +29,7 @@ class Module(Post, System, LinuxSessionMixin):
                 "consumes_capabilities": ["shell"],
                 "produces_capabilities": [],
                 "suggested_followups": [
+                    "post/docker/gather/socket_surface",
                     "post/shell/linux/gather/container_escape_check",
                     "post/shell/linux/gather/hardening_audit",
                     "post/shell/linux/exploits/copy_fail_docker_escape_cve_2026_31431",

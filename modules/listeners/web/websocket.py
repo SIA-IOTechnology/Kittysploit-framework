@@ -93,6 +93,15 @@ class Module(Listener):
             'https://datatracker.ietf.org/doc/html/rfc6455',
         ],
         'dependencies': ['websockets'],
+        'agent': {
+            'chain': {
+                'suggested_followups': [
+                    'backdoors/multi/websocket_reverse_agent_pack',
+                    'payloads/singles/cmd/multi/python_reverse_websocket',
+                    'post/websocket/gather/session_info',
+                ],
+            },
+        },
     }
 
     lhost = OptString("0.0.0.0", "Local bind address", True)

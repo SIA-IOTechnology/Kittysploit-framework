@@ -475,12 +475,29 @@ class Listener(BaseModule):
                     old.close()
                 except Exception:
                     pass
+            inner = connection
+            while hasattr(inner, "_inner"):
+                inner = inner._inner
+            if hasattr(inner, "bind_session"):
+                try:
+                    inner.bind_session(session_id, label)
+                except Exception:
+                    pass
+
             monitored = wrap_monitored_connection(
                 connection,
                 session_id,
                 getattr(self, "framework", None),
                 label=label,
             )
+            transport_inner = connection
+            while hasattr(transport_inner, "_inner"):
+                transport_inner = transport_inner._inner
+            if hasattr(transport_inner, "bind_transport_lost_callback"):
+                try:
+                    transport_inner.bind_transport_lost_callback(monitored.report_transport_lost)
+                except Exception:
+                    pass
             self._session_connections[session_id] = monitored
             self.connections[conn_id] = monitored
             return monitored

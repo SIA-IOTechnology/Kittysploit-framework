@@ -2012,45 +2012,12 @@ class HttpRequestIntelligence:
     def _detect_dom_xss_potential(self, params: List[Dict[str, Any]], response_body: str) -> List[Dict[str, Any]]:
         if not params or not response_body:
             return []
-        
-        results = []
-        for p in params:
-            name = p.get("name")
-            value = p.get("value")
-            if not name or not value or len(str(value)) < 3:
-                continue
-            
-            val_str = str(value)
-            if val_str not in response_body:
-                continue
-            
-            # Context detection
-            contexts = []
-            if f"<script" in response_body.lower() and val_str in response_body:
-                # Basic check for reflection inside script tags
-                script_blocks = re.findall(r'<script[^>]*>(.*?)</script>', response_body, re.DOTALL | re.IGNORECASE)
-                for block in script_blocks:
-                    if val_str in block:
-                        contexts.append("script_block")
-                        break
-            
-            if re.search(f'on\\w+\\s*=\\s*["\'][^"\']*?{re.escape(val_str)}', response_body, re.IGNORECASE):
-                contexts.append("attribute_event")
-            
-            if re.search(f'href\\s*=\\s*["\']javascript:[^"\']*?{re.escape(val_str)}', response_body, re.IGNORECASE):
-                contexts.append("javascript_uri")
-                
-            if not contexts and val_str in response_body:
-                contexts.append("html_body")
-                
-            if contexts:
-                results.append({
-                    "param": name,
-                    "value_reflected": val_str,
-                    "contexts": contexts,
-                    "is_likely_vulnerable": any(c in ("script_block", "attribute_event", "javascript_uri") for c in contexts)
-                })
-        return results
+        try:
+            from lib.scanner.http.xss_reflection import reflection_contexts_for_params
+
+            return reflection_contexts_for_params(params, response_body)
+        except Exception:
+            return []
 
     def _assess_login_page_fidelity(self, endpoint: str, status_code: int, headers: Dict[str, str], body: str) -> Dict[str, Any]:
         fidelity = {

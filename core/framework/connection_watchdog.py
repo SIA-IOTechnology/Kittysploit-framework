@@ -141,6 +141,29 @@ class MonitoredConnection:
                 return
             self._closed = True
             self._notified = True
+        if self._is_websocket_transport():
+            try:
+                from lib.c2.websocket_diagnostics import log_websocket_event
+
+                inner = self._inner
+                detail = "MonitoredConnection.recv saw EOF"
+                last = getattr(inner, "last_close_event", None)
+                if isinstance(last, dict) and last.get("code") is not None:
+                    detail = (
+                        f"transport already logged code={last.get('code')} "
+                        f"reason={last.get('reason')!r} event={last.get('event')}"
+                    )
+                log_websocket_event(
+                    "session_transport_eof",
+                    session_id=self._session_id,
+                    peer=self._label,
+                    ws=inner._ws if hasattr(inner, "_ws") else None,
+                    detail=detail,
+                    console_key=f"{self._session_id}:{self._label}:eof",
+                    emit_console=True,
+                )
+            except Exception:
+                pass
         cb = self._on_disconnect
         if cb:
             try:
@@ -150,6 +173,10 @@ class MonitoredConnection:
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
+
+    def _is_websocket_transport(self) -> bool:
+        inner = self._inner
+        return bool(getattr(inner, "websocket_line_mode", False))
 
     def sendall(self, data):
         if self._closed:
@@ -174,10 +201,16 @@ class MonitoredConnection:
             self._notify()
             raise
         if not data:
+            if self._is_websocket_transport():
+                raise socket.timeout("websocket: no frame")
             if time.monotonic() - self._started < self._bootstrap_grace:
                 raise TimeoutError("bootstrap grace")
             self._notify()
         return data
+
+    def report_transport_lost(self) -> None:
+        """Mark session disconnected when async transport (e.g. WebSocket) dies."""
+        self._notify()
 
     def close(self):
         with self._lock:

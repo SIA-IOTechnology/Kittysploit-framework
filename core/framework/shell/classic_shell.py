@@ -134,7 +134,7 @@ class ClassicShell(BaseShell):
         if self.is_windows:
             if self._powershell_mode_enabled():
                 return "PS {directory}> "
-            return "CMD {directory}> "
+            return "{directory}> "
         else:
             return "{username}@{hostname}:{directory}$ " if not self.is_root else "{username}@{hostname}:{directory}# "
     
@@ -392,6 +392,8 @@ class ClassicShell(BaseShell):
                 try:
                     chunk = self.connection.recv(4096)
                     if not chunk:
+                        if self._session_websocket_line_mode():
+                            break
                         self.connection = None
                         break
                 except (TimeoutError, socket.timeout):
@@ -472,6 +474,69 @@ class ClassicShell(BaseShell):
             self._identity_synced = True
         return synced
 
+    def _session_websocket_line_mode(self) -> bool:
+        if not self.framework or not hasattr(self.framework, "session_manager"):
+            return False
+        session = self.framework.session_manager.get_session(self.session_id)
+        if not session:
+            return False
+        data = getattr(session, "data", None)
+        if not isinstance(data, dict):
+            data = {}
+        st = str(
+            data.get("session_type")
+            or getattr(session, "session_type", "")
+            or ""
+        ).lower()
+        if st == "websocket":
+            return True
+        if str(data.get("protocol") or "").lower() == "websocket":
+            return True
+        return bool(data.get("websocket_line_mode"))
+
+    def _sync_websocket_windows_prompt(self) -> None:
+        """Align ClassicShell prompt with the agent's real CMD working directory."""
+        if not self.connection or not self._connection_alive():
+            return
+        self.is_windows = True
+        self.platform_detected = True
+        self.hostname = "localhost"
+        remote_cwd = self._fetch_remote_cwd(timeout=15.0)
+        if remote_cwd:
+            self._set_current_directory(remote_cwd)
+        who = self._first_response_line(self._send_command_raw("whoami", timeout=10.0))
+        if who:
+            if "\\" in who:
+                self.username = who.split("\\")[-1].strip() or self.username
+            elif "/" not in who and " " not in who:
+                self.username = who
+
+    def _prime_websocket_shell(self) -> None:
+        """Light platform hint for ws_agent (one frame per command/response)."""
+        if not self.connection or not self._connection_alive():
+            return
+        ver = self._send_command_raw("ver", timeout=5.0)
+        if ver and "windows" in ver.lower():
+            self.is_windows = True
+            self.platform_detected = True
+            self.hostname = "localhost"
+            cd = self._send_command_raw("cd", timeout=3.0)
+            if cd:
+                path = self._extract_windows_path_from_cd_result(cd.strip())
+                if path:
+                    self._set_current_directory(path)
+            who = self._first_response_line(self._send_command_raw("whoami", timeout=4.0))
+            if who and "\\" in who:
+                self.username = who.split("\\")[-1].strip()
+            return
+        uname = self._first_response_line(self._send_command_raw("uname -s", timeout=3.0))
+        if uname:
+            self.is_windows = False
+            self.platform_detected = True
+            pwd = self._clean_path(self._send_command_raw("pwd", timeout=3.0) or "")
+            if pwd:
+                self.current_directory = pwd
+
     def prepare_interactive_session(self) -> bool:
         """Drain noise and sync remote prompt metadata before operator input."""
         self._refresh_connection()
@@ -481,6 +546,35 @@ class ClassicShell(BaseShell):
         if self._detect_live_pty_banner() or self._session_pty_mode():
             self._identity_synced = True
             return True
+        if self._session_websocket_line_mode():
+            try:
+                from lib.c2.websocket_diagnostics import log_websocket_event
+
+                log_websocket_event(
+                    "classic_interact_prepare_start",
+                    session_id=self.session_id,
+                )
+            except Exception:
+                pass
+            self._drain_pending_output(0.5)
+            session = self.framework.session_manager.get_session(self.session_id)
+            pdata = getattr(session, "data", None) if session else None
+            if isinstance(pdata, dict) and str(pdata.get("platform") or "").lower() == "windows":
+                self._sync_websocket_windows_prompt()
+            elif not self.platform_detected:
+                self._prime_websocket_shell()
+            self._identity_synced = True
+            try:
+                from lib.c2.websocket_diagnostics import log_websocket_event
+
+                log_websocket_event(
+                    "classic_interact_prepare_done",
+                    session_id=self.session_id,
+                    detail=f"is_windows={self.is_windows}",
+                )
+            except Exception:
+                pass
+            return self._connection_alive()
         if self._sync_remote_identity():
             return True
         time.sleep(0.1)
@@ -598,19 +692,23 @@ class ClassicShell(BaseShell):
                         if pl_normalized == 'windows':
                             self.is_windows = True
                             self.platform_detected = True
-                            self._set_current_directory("C:\\Users\\user")
+                            self.hostname = "localhost"
                             self.environment_vars = {
                                 'PATH': 'C:\\Windows\\System32;C:\\Windows',
-                                'USERPROFILE': self.current_directory.replace('/', '\\'),
+                                'USERPROFILE': 'C:\\Users\\user',
                                 'USERNAME': 'user',
-                                'PWD': self.current_directory.replace('/', '\\'),
+                                'PWD': 'C:\\Windows\\System32',
                                 'COMSPEC': 'C:\\Windows\\System32\\cmd.exe'
                             }
-                            self.hostname = "localhost"
-                            # Fetch actual remote cwd so prompt shows correct path
-                            remote_cwd = self._fetch_remote_cwd()
-                            if remote_cwd:
-                                self._set_current_directory(remote_cwd)
+                            # WebSocket: sync real cwd at interact (prepare), not at shell create.
+                            if self._session_websocket_line_mode():
+                                self._set_current_directory("C:\\Windows\\System32")
+                            else:
+                                remote_cwd = self._fetch_remote_cwd()
+                                if remote_cwd:
+                                    self._set_current_directory(remote_cwd)
+                                else:
+                                    self._set_current_directory("C:\\Windows\\System32")
                         elif pl_normalized in {'linux', 'unix', 'darwin', 'macos', 'android', 'ios'}:
                             self.is_windows = False
                             self.platform_detected = True
@@ -846,13 +944,20 @@ class ClassicShell(BaseShell):
 
             try:
                 # Windows shells expect CRLF; Unix /bin/sh treats bare CR as part of the command name.
-                newline = '\r\n' if self.is_windows else '\n'
+                newline = (
+                    '\r\n'
+                    if self.is_windows or self._session_websocket_line_mode()
+                    else '\n'
+                )
                 outbound = command
                 stager_mode = self._session_stager_line_mode()
                 use_marker = self._use_command_marker() and bool((command or "").strip())
                 if use_marker:
                     outbound = self._wrap_unix_command(command)
-                effective_timeout = max(float(timeout), 8.0) if stager_mode else float(timeout)
+                effective_timeout = float(timeout)
+                if stager_mode:
+                    floor = 60.0 if self._session_websocket_line_mode() else 8.0
+                    effective_timeout = max(effective_timeout, floor)
                 cmd_bytes = (outbound + newline).encode('utf-8', errors='ignore')
                 self.connection.sendall(cmd_bytes)
 
@@ -1099,8 +1204,9 @@ class ClassicShell(BaseShell):
                                 target = args[0] if args else self.current_directory
                                 # Special cases: cd with no args keeps directory (or goes home)
                                 if not args:
-                                    # keep current; users can type 'cd ~' if they want
-                                    pass
+                                    remote = self._fetch_remote_cwd(timeout=10.0)
+                                    if remote:
+                                        self._set_current_directory(remote)
                                 else:
                                     new_dir = self._normalize_windows_path(target)
                                     self._set_current_directory(new_dir)
@@ -1444,6 +1550,8 @@ class ClassicShell(BaseShell):
 
     def _session_stager_line_mode(self) -> bool:
         """True for raw dup2+/bin/sh stagers that require line-based framing."""
+        if self._session_websocket_line_mode():
+            return True
         if not self.framework or not hasattr(self.framework, "session_manager"):
             return False
         session = self.framework.session_manager.get_session(self.session_id)

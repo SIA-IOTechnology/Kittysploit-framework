@@ -90,6 +90,23 @@ echo "Installed $INSTALL_DIR/$AGENT"
 """
 
 
+def _ps1_agent_source_resolution_block() -> str:
+    """PowerShell: find agent next to install script, then CWD, then PATH."""
+    return """
+$PackDir = $PSScriptRoot
+if (-not $PackDir) {
+  $PackDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+}
+$src = Join-Path $PackDir $Agent
+if (-not (Test-Path -LiteralPath $src)) {
+  $src = Join-Path (Get-Location) $Agent
+}
+if (-not (Test-Path -LiteralPath $src)) {
+  $src = $Agent
+}
+""".strip()
+
+
 def build_windows_schtasks_install_ps1(
     *,
     install_dir: str,
@@ -103,7 +120,8 @@ def build_windows_schtasks_install_ps1(
     """Register a scheduled task that runs the agent via pythonw when hidden."""
     install_dir = install_dir.rstrip("\\/")
     py = "pythonw" if hidden and python_binary.lower() in ("python", "python3", "py") else python_binary
-    run_level_xml = "HighestAvailable" if run_level.upper() == "HIGHEST" else "LeastPrivilege"
+    # ScheduledTasks module: Limited | Highest (not LeastPrivilege on older Windows PS)
+    run_level_xml = "Highest" if run_level.upper() == "HIGHEST" else "Limited"
     trigger_map = {
         "ONLOGON": "AtLogon",
         "ONSTART": "AtStartup",
@@ -123,10 +141,9 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 }}
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$src = Join-Path (Get-Location) $Agent
-if (-not (Test-Path $src)) {{ $src = $Agent }}
-if (-not (Test-Path $src)) {{ throw "Missing agent file: $Agent" }}
-Copy-Item -Force $src (Join-Path $InstallDir $Agent)
+{_ps1_agent_source_resolution_block()}
+if (-not (Test-Path -LiteralPath $src)) {{ throw "Missing agent file: $Agent (looked beside install script, then current directory)" }}
+Copy-Item -Force -LiteralPath $src (Join-Path $InstallDir $Agent)
 
 $agentPath = Join-Path $InstallDir $Agent
 $action = New-ScheduledTaskAction -Execute $Python -Argument "`"$agentPath`""

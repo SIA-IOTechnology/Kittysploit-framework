@@ -54,6 +54,8 @@ _FOLLOWUP_PREFIXES = ("exploit/", "exploits/", "auxiliary/", "post/")
 class ScannerCommand(BaseCommand):
     """Command to execute all scanner modules against a target URL"""
 
+    _live_findings_lock = threading.Lock()
+
     def _format_severity(self, severity: Optional[str]) -> str:
         """Return a colorized severity label for quick visual scanning."""
         if not severity:
@@ -105,6 +107,52 @@ class ScannerCommand(BaseCommand):
         )
         if console and phase == "running":
             print_progress(current, total, label=label, extra=extra)
+
+    def _begin_live_findings(self) -> None:
+        try:
+            self.framework.last_scanner_findings = []
+            self.framework.scanner_findings_live = True
+        except Exception:
+            pass
+
+    def _end_live_findings(self) -> None:
+        try:
+            self.framework.scanner_findings_live = False
+        except Exception:
+            pass
+
+    def _emit_live_finding(self, result: Dict[str, Any], target_info: Dict[str, Any]) -> None:
+        if not result.get("vulnerable"):
+            return
+        try:
+            entries = self._build_finding_entries(
+                [result],
+                grouped=False,
+                target_info=target_info,
+            )
+        except Exception:
+            return
+        if not entries:
+            return
+        from core.scanner_progress import publish_scanner_finding
+
+        with self._live_findings_lock:
+            live = getattr(self.framework, "last_scanner_findings", None)
+            if not isinstance(live, list):
+                live = []
+            entry = dict(entries[0])
+            entry["index"] = len(live) + 1
+            live = list(live) + [entry]
+            try:
+                self.framework.last_scanner_findings = live
+            except Exception:
+                return
+            total = len(live)
+        publish_scanner_finding(
+            session_id=self._terminal_session_id(),
+            finding=entry,
+            total=total,
+        )
 
     @property
     def name(self) -> str:
@@ -528,6 +576,7 @@ Examples:
                         print_info("HTTP prefetch skipped (--no-prefetch)")
                     timing["prefetch"] = time.perf_counter() - prefetch_t0
                 exec_t0 = time.perf_counter()
+                self._begin_live_findings()
                 raw_results = self._execute_modules(
                     modules,
                     target_info,
@@ -633,6 +682,7 @@ Examples:
             return True
             
         except Exception as e:
+            self._end_live_findings()
             print_error(f"Error executing scanner: {str(e)}")
             try:
                 err_total = module_total  # type: ignore[name-defined]
@@ -2053,6 +2103,7 @@ Examples:
                     current = done
                     if result.get("vulnerable"):
                         found += 1
+                        self._emit_live_finding(result, target_info)
                     findings = found
                 if verbose:
                     end_progress()
@@ -2254,6 +2305,7 @@ Examples:
             self.framework.last_scanner_findings = entries
         except Exception:
             pass
+        self._end_live_findings()
 
         if entries:
             print_success("FINDINGS:")
@@ -2315,6 +2367,7 @@ Examples:
                 self.framework.last_scanner_findings = []
             except Exception:
                 pass
+            self._end_live_findings()
 
         if verbose:
             safe_results = [

@@ -48,7 +48,11 @@ class Module(Scanner, Http_client):
                 ],
                 'consumes_capabilities': [],
                 'option_bindings': {},
-                'suggested_followups': ['auxiliary/scanner/http/login_page_detector'],
+                'suggested_followups': [
+                    'scanner/http/opensign_cve_2026_160414_detect',
+                    'auxiliary/admin/http/opensign_cve_2026_160414_contact_takeover',
+                    'auxiliary/scanner/http/login_page_detector',
+                ],
             },
         },
         'references': ['https://www.opensignlabs.com/', 'https://github.com/OpenSignLabs/OpenSign'],

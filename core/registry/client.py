@@ -1330,18 +1330,6 @@ def main():
             if path_to_add.exists():
                 sys.path.insert(0, str(path_to_add))
 
-        # Ensure extension Python dependencies are available before execution
-        try:
-            from core.registry.client import install_extension_python_dependencies
-
-            if not install_extension_python_dependencies(ext_base):
-                print(
-                    "Warning: some extension dependencies failed to install; launch may still fail.",
-                    file=sys.stderr,
-                )
-        except Exception as dep_exc:
-            print(f"Warning: dependency install skipped: {{dep_exc}}", file=sys.stderr)
-
         # Execute the entry point
         print(f"Launching {extension_name}...")
         print(f"Extension directory: {{ext_base}}")

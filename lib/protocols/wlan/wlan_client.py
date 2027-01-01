@@ -30,6 +30,7 @@ from lib.protocols.wlan.wlan_pmkid import Wlan_pmkid
 from lib.protocols.wlan.wlan_vault import Wlan_vault
 from lib.protocols.wlan.wlan_wep import Wlan_wep
 from lib.protocols.wlan.wlan_wsc import Wlan_wsc
+from lib.protocols.wlan.wlan_wpsplinter import Wlan_wpsplinter
 
 
 class Wlan_capture(Wlan_dot11):
@@ -117,5 +118,15 @@ class Wlan_capture(Wlan_dot11):
             self.wlan_sniff(callback, timeout=float(dwell), iface=iface)
 
 
-class Wlan_client(Wlan_capture, Wlan_survey, Wlan_wpa, Wlan_pcap, Wlan_pmkid, Wlan_wsc, Wlan_vault, Wlan_wep):
+class Wlan_client(
+    Wlan_capture,
+    Wlan_survey,
+    Wlan_wpa,
+    Wlan_pcap,
+    Wlan_pmkid,
+    Wlan_wsc,
+    Wlan_wpsplinter,
+    Wlan_vault,
+    Wlan_wep,
+):
     """Full-stack WLAN mixin (live capture + recon + WPA + PCAP + PMKID + WPS + vault + WEP)."""

@@ -25,6 +25,8 @@ WLAN_WORKFLOWS: dict[str, list[str]] = {
     "attack": [
         "auxiliary/wlan/deauth_inject",
         "auxiliary/wlan/wps_pixie",
+        "auxiliary/scanner/wlan/wpsplinter_check",
+        "exploits/linux/wlan/broadcom_wps_eap_reassembly_rce",
         "auxiliary/wlan/wps_pin_brute",
         "auxiliary/wlan/evil_twin_lure",
         "auxiliary/wlan/wpa3_psk_probe",

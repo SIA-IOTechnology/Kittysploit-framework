@@ -48,7 +48,10 @@ class Module(Scanner, Http_client):
                 ],
                 'consumes_capabilities': [],
                 'option_bindings': {},
-                'suggested_followups': ['auxiliary/scanner/http/login_page_detector'],
+                'suggested_followups': [
+                    'exploits/linux/http/pterodactyl_cve_2025_49132_locale_rce',
+                    'scanner/http/pterodactyl_detect',
+                ],
             },
         },
         'references': [
